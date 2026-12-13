@@ -68,6 +68,10 @@ jobs:
 
       - name: Install dependencies
         run: |
+          # The tests don't need Pint, the lint job runs it. Composer refuses its
+          # versions before 1.32.2 (advisory PKSA-dsy9-9bhh-pkx6), and those after
+          # need PHP 8.3, so PHP 8.2 could not install the dependencies.
+          composer remove --dev laravel/pint --no-update --no-interaction
           composer require \
             "laravel/framework:${{ matrix.laravel }}" \
             "orchestra/testbench:${{ matrix.testbench }}" \

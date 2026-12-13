@@ -53,14 +53,28 @@ class ListEntries extends ListRecords
     protected static string $resource = ChronicleEntryResource::class;
 
     /**
+     * The set of records the stores are primed for.
+     */
+    protected ?object $primedFor = null;
+
+    /**
      * Load the page of records and prime the verification result store for them
      * in a single query, so status badges render without per-row lookups.
+     *
+     * Filament asks for the records many times per render, and gives the same
+     * object until an action ran.
      *
      * @return Collection<int, Model>|Paginator<int, Model>|CursorPaginator<int, Model>
      */
     public function getTableRecords(): Collection|Paginator|CursorPaginator
     {
         $records = parent::getTableRecords();
+
+        if ($records === $this->primedFor) {
+            return $records;
+        }
+
+        $this->primedFor = $records;
 
         $ids = [];
 

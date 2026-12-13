@@ -7,6 +7,7 @@ use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Support\VerificationResultStore;
 use Chronicle\Verification\EntryVerifier;
 use Chronicle\Verification\IntegrityVerifier;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
@@ -94,4 +95,29 @@ it('shows a stale badge once newer entries are appended after verification', fun
     Livewire::test(ListEntries::class)
         ->assertOk()
         ->assertSee('Stale');
+});
+
+it('loads the stored results once per render', function () {
+    $this->seedLedger(count: 8, checkpointEvery: 8);
+    DB::enableQueryLog();
+
+    Livewire::test(ListEntries::class)->loadTable()->assertOk();
+
+    $entryResults = collect(DB::getQueryLog())->filter(
+        fn (array $query): bool => str_contains((string) $query['query'], 'chronicle_filament_verification_records')
+            && in_array('entry', $query['bindings'], true),
+    );
+
+    expect($entryResults)->toHaveCount(1);
+});
+
+it('shows a new result after an action', function () {
+    $this->seedLedger(count: 3, checkpointEvery: 3);
+    $entry = Entry::query()->where('sequence', 2)->firstOrFail();
+
+    Livewire::test(ListEntries::class)
+        ->loadTable()
+        ->assertTableColumnStateSet('verification_status', 'Unverified', $entry)
+        ->callAction(TestAction::make('verifyEntry')->table($entry))
+        ->assertTableColumnStateSet('verification_status', 'Verified', $entry);
 });
