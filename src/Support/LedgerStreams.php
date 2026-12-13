@@ -184,6 +184,8 @@ final class LedgerStreams
      */
     public function argument(string $stream): array
     {
+        $this->mustBeReady();
+
         return self::supported() ? ['stream' => $stream] : [];
     }
 
@@ -195,6 +197,8 @@ final class LedgerStreams
      */
     private function forStream(object $verifier, string $stream): object
     {
+        $this->mustBeReady();
+
         $scoped = $this->call($verifier, 'forStream', $stream);
 
         if ($scoped instanceof $verifier) {
@@ -205,6 +209,17 @@ final class LedgerStreams
         return $stream === self::DEFAULT
             ? $verifier
             : throw new RuntimeException("This version of core can't verify the stream [$stream].");
+    }
+
+    /**
+     * A button checks this before and says so. This is for a job that was queued
+     * before an update.
+     */
+    private function mustBeReady(): void
+    {
+        if (! $this->ready()) {
+            throw new RuntimeException("Core's migrations have not run. Run php artisan chronicle:install --migrate.");
+        }
     }
 
     /**

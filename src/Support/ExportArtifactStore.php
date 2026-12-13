@@ -32,10 +32,12 @@ final class ExportArtifactStore
     /**
      * Zip the three export files from a local export directory into a uniquely
      * named bundle under the configured path on the exports' disk.
+     *
+     * @param  string  $stream  The stream the export holds
      */
-    public function store(string $sourceDir): ExportArtifact
+    public function store(string $sourceDir, string $stream = LedgerStreams::DEFAULT): ExportArtifact
     {
-        $name = 'chronicle-export-'.CarbonImmutable::now()->format('Ymd-His').'-'.Str::lower(Str::random(8)).'.zip';
+        $name = StreamChoice::fileName('chronicle-export-', $stream).CarbonImmutable::now()->format('Ymd-His').'-'.Str::lower(Str::random(8)).'.zip';
         $relativePath = $this->prefix().$name;
 
         $tmpZip = tempnam(sys_get_temp_dir(), 'chronicle-zip-');

@@ -78,6 +78,22 @@ final class StreamChoice
     }
 
     /**
+     * " of <stream>" for a message, or nothing on a ledger without streams.
+     */
+    public static function suffix(string $stream): string
+    {
+        return app(LedgerStreams::class)->inUse() ? " of $stream" : '';
+    }
+
+    /**
+     * The start of a file name. The default stream has the name it always had.
+     */
+    public static function fileName(string $prefix, string $stream): string
+    {
+        return $stream === LedgerStreams::DEFAULT ? $prefix : $prefix.strtr($stream, [':' => '-', '.' => '-']).'-';
+    }
+
+    /**
      * Whether core can read its streams. Tells the user what to do if not.
      */
     public static function ready(): bool

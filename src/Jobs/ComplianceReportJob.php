@@ -6,6 +6,8 @@ namespace Chronicle\Filament\Jobs;
 
 use Chronicle\Filament\Support\ComplianceReportArtifact;
 use Chronicle\Filament\Support\ComplianceReportStore;
+use Chronicle\Filament\Support\LedgerStreams;
+use Chronicle\Filament\Support\StreamChoice;
 use Chronicle\Reports\ComplianceReport;
 use Chronicle\Reports\ComplianceReportResult;
 use Filament\Notifications\Notification;
@@ -33,10 +35,17 @@ class ComplianceReportJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /**
+     * New arguments go last and are read with a fallback: a job that an earlier
+     * version queued comes out of the queue without them.
+     *
+     * @param  string|null  $stream  The stream to report on, null for the default one
+     */
     public function __construct(
         public readonly ?string $fromIso,
         public readonly ?string $toIso,
         public readonly int|string|null $notifyUserId,
+        public readonly ?string $stream = null,
     ) {
         //
     }
@@ -51,23 +60,25 @@ class ComplianceReportJob implements ShouldQueue
         $from = $this->fromIso !== null ? Carbon::parse($this->fromIso) : null;
         $to = $this->toIso !== null ? Carbon::parse($this->toIso) : null;
 
+        $stream = $this->stream ?? LedgerStreams::DEFAULT;
+
         $tmp = (string) tempnam(sys_get_temp_dir(), 'chronicle-report-');
 
         try {
-            $result = app(ComplianceReport::class)->generate($tmp, $from, $to);
-            $artifact = app(ComplianceReportStore::class)->store($result);
+            $result = app(ComplianceReport::class)->generate($tmp, $from, $to, ...app(LedgerStreams::class)->argument($stream));
+            $artifact = app(ComplianceReportStore::class)->store($result, $stream);
         } finally {
             @unlink($tmp);
         }
 
-        $this->notify($result, $artifact);
+        $this->notify($result, $artifact, $stream);
     }
 
     /**
      * Send the initiating user a database notification carrying the report bundle
      * name, entry count, and covered period. No-op when there is no user to notify.
      */
-    protected function notify(ComplianceReportResult $result, ComplianceReportArtifact $artifact): void
+    protected function notify(ComplianceReportResult $result, ComplianceReportArtifact $artifact, string $stream): void
     {
         $user = $this->resolveUser();
 
@@ -81,7 +92,7 @@ class ComplianceReportJob implements ShouldQueue
 
         Notification::make()
             ->title('Report ready')
-            ->body("Report $artifact->name: $result->entryCount entries for $period.")
+            ->body("Report $artifact->name: $result->entryCount entries".StreamChoice::suffix($stream)." for $period.")
             ->success()
             ->sendToDatabase($user);
     }

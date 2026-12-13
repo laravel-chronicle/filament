@@ -90,6 +90,15 @@ it('is not ready without the migrations of core', function () {
         ->and($streams->heads())->toBe(['default' => 3]);
 });
 
+it('gives no verifier and no export without the migrations of core', function (string $method) {
+    needsStreams();
+    $this->seedLedger(count: 3);
+    withoutStreamMigrations();
+
+    // Also for a job that was queued before the update.
+    expect(fn () => app(LedgerStreams::class)->{$method}('default'))->toThrow(RuntimeException::class, 'chronicle:install --migrate');
+})->with(['integrity', 'spine', 'argument']);
+
 it('does not list a stream that the entry model of the application hides', function () {
     needsStreams();
     seedStream('default', 1);
