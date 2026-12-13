@@ -354,11 +354,12 @@ class VerificationResultStore
     /**
      * The key a stream's records are stored under: its name. One with capitals
      * gets a suffix that no name can have, as MySQL compares keys without regard
-     * to case and would mix up Tenant:1 and tenant:1.
+     * to case and would mix up Tenant:1 and tenant:1. So does "segment", where
+     * version 1.5 stored the result of a segment check.
      */
     protected function streamKey(string $stream): string
     {
-        return $stream === strtolower($stream) ? $stream : $stream.'#'.hash('crc32b', $stream);
+        return $stream === strtolower($stream) && $stream !== 'segment' ? $stream : $stream.'#'.hash('crc32b', $stream);
     }
 
     /**
@@ -376,7 +377,13 @@ class VerificationResultStore
             return VerificationState::Failed;
         }
 
-        if ($record->verified_through < $head) {
+        // A full check reads the entries 1 to N. The stored head can be beyond them:
+        // entries came in meanwhile, or 1.5 stored the head of another stream.
+        $through = $record->scope === 'chain'
+            ? min($record->verified_through, $record->checked_count)
+            : $record->verified_through;
+
+        if ($through < $head) {
             return VerificationState::Stale;
         }
 

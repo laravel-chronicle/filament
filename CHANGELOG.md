@@ -8,10 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Support for the streams of core 1.18 (#83). Core 1.13 and later still works, and nothing changes for a ledger without named streams. There are no new migrations.
 
+**Run `php artisan queue:restart` after the update.** Work on named streams is queued in new jobs, which a worker that still runs 1.5 can't take for a check of the `default` stream.
+
 ### Added
 
 - A *Stream* column and filter, and the stream on the entry page.
 - *Verify chain* asks for a stream or all of them, and stores a result for each.
+- The newest entry of all streams is first in the list, as every stream counts from 1.
 - *Export ledger* and *Compliance report* ask for a stream. The file name, the notification and the report's `signature.json` say which one it is.
 - The verify, export and report actions stop with a message when core 1.18 is installed and its migrations have not run.
 
@@ -24,6 +27,9 @@ On a ledger with named streams:
 - A result became stale when another stream got new entries, and stayed *Verified* when its own did.
 - *Previous hash* showed the hash of an entry of the `default` stream.
 - The spine check of the health widget read the checkpoints of the `default` stream only.
+- Entries of other streams, or entries added during a check, could count as covered by it.
+
+A stream whose entries were deleted stays visible: the spine check and *Verify chain* fail when it has checkpoints, and otherwise say that it has no entries.
 
 On every ledger:
 

@@ -10,8 +10,11 @@ use Chronicle\Facades\Chronicle;
 use Chronicle\Filament\ChronicleFilamentPlugin;
 use Chronicle\Filament\Jobs\ComplianceReportJob;
 use Chronicle\Filament\Jobs\ExportLedgerJob;
+use Chronicle\Filament\Jobs\ExportStreamJob;
+use Chronicle\Filament\Jobs\StreamReportJob;
 use Chronicle\Filament\Jobs\VerifyAnchorsJob;
 use Chronicle\Filament\Jobs\VerifyLedgerJob;
+use Chronicle\Filament\Jobs\VerifyStreamsJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource;
 use Chronicle\Filament\Support\ComplianceReportStore;
 use Chronicle\Filament\Support\ExportArtifactStore;
@@ -144,7 +147,10 @@ class ListEntries extends ListRecords
                     }
 
                     // Exports are ALWAYS queued - never run in the request.
-                    ExportLedgerJob::dispatch(Auth::id(), $stream);
+                    // With named streams in a job of its own, see VerifyLedgerJob.
+                    app(LedgerStreams::class)->inUse()
+                        ? ExportStreamJob::dispatch(Auth::id(), $stream)
+                        : ExportLedgerJob::dispatch(Auth::id());
 
                     Notification::make()
                         ->title('Export queued')
@@ -296,7 +302,9 @@ class ListEntries extends ListRecords
 
                     // Queue heavy reports; count the period's entries the same way core will.
                     if ($this->periodEntryCount($from, $to, $stream) > ChronicleFilamentPlugin::get()->getExportsQueueThreshold()) {
-                        ComplianceReportJob::dispatch($from?->toIso8601String(), $to?->toIso8601String(), Auth::id(), $stream);
+                        app(LedgerStreams::class)->inUse()
+                            ? StreamReportJob::dispatch($from?->toIso8601String(), $to?->toIso8601String(), Auth::id(), $stream)
+                            : ComplianceReportJob::dispatch($from?->toIso8601String(), $to?->toIso8601String(), Auth::id());
 
                         Notification::make()
                             ->title('Report queued')
@@ -388,8 +396,9 @@ class ListEntries extends ListRecords
                     $count = $stream === LedgerStreams::ALL ? array_sum($streams->heads()) : $streams->head($stream);
 
                     if ($count > Config::integer('chronicle-filament.verification.queue_threshold', 1000)) {
-                        // Without named streams as 1.5 did, for a worker that still runs it.
-                        VerifyLedgerJob::dispatch('chain', null, null, Auth::id(), $streams->inUse() ? $stream : LedgerStreams::DEFAULT);
+                        $streams->inUse()
+                            ? VerifyStreamsJob::dispatch(Auth::id(), $stream)
+                            : VerifyLedgerJob::dispatch('chain', null, null, Auth::id());
 
                         Notification::make()
                             ->title('Chain verification queued')

@@ -171,3 +171,30 @@ it('keeps the results that 1.5.0 stored for default', function () {
 
     expect(app(VerificationResultStore::class)->chainState())->toBe(VerificationState::Verified);
 });
+
+it('does not trust the head that 1.5.0 stored', function () {
+    needsStreams();
+    seedStream('default', 3);
+    seedStream('tenant:12', 10);
+    $store = app(VerificationResultStore::class);
+    $store->recordChain(app(LedgerStreams::class)->integrity('default')->verify());
+    // 1.5.0 took the highest number of all streams.
+    VerificationRecord::query()->update(['verified_through' => 10]);
+
+    expect($store->chainState())->toBe(VerificationState::Verified);
+
+    seedStream('default', 1);
+
+    expect($store->chainState())->toBe(VerificationState::Stale);
+});
+
+it('does not take the segment result of 1.5.0 for a stream called segment', function () {
+    needsStreams();
+    seedStream('default', 3);
+    $store = app(VerificationResultStore::class);
+    $store->recordChain(app(LedgerStreams::class)->integrity('default')->verify());
+    VerificationRecord::query()->update(['subject_key' => 'segment']);
+    seedStream('segment', 3);
+
+    expect($store->chainState('segment'))->toBe(VerificationState::Unverified);
+});

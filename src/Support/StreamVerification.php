@@ -26,20 +26,38 @@ final readonly class StreamVerification
      * Verify whole streams from their start. Each result is stored as soon as it
      * is there, so those of a job that is stopped are not lost.
      *
+     * Core calls a stream without entries intact. Here its checkpoints have to
+     * agree: they fail when somebody deleted the entries they sign. Otherwise
+     * nothing was verified, which is null and not stored.
+     *
      * @param  string  $stream  A name, or LedgerStreams::ALL
-     * @return array<string, VerificationResult> By stream
+     * @return array<string, VerificationResult|null> By stream
      *
      * @throws JsonException
      */
     public function chains(string $stream): array
     {
-        $names = $stream === LedgerStreams::ALL ? array_keys($this->streams->heads()) : [$stream];
+        $names = $stream === LedgerStreams::ALL
+            ? [...array_keys($this->streams->heads()), ...$this->streams->emptied()]
+            : [$stream];
         $results = [];
 
-        // Without entries there is still the default stream, which is then intact.
+        // An empty ledger still has the default stream, which is then intact.
         foreach ($names === [] ? [LedgerStreams::DEFAULT] : $names as $name) {
             $name = (string) $name; // a name like 12 is an int as a key
-            $results[$name] = $this->streams->integrity($name)->verify();
+            $results[$name] = null;
+
+            if ($this->streams->inUse() && $this->streams->last($name) === 0) {
+                $spine = $this->streams->spine($name)->verify();
+
+                if ($spine->isValid()) {
+                    continue;
+                }
+
+                $results[$name] = $spine;
+            }
+
+            $results[$name] ??= $this->streams->integrity($name)->verify();
             $this->store->recordChain($results[$name], $name);
         }
 
@@ -47,10 +65,10 @@ final readonly class StreamVerification
     }
 
     /**
-     * Verify a range of entries in each stream.
+     * Verify a range of entries in each stream. Null for a range that is gone.
      *
      * @param  array<string, array{int, int}>  $ranges  First and last sequence, by stream
-     * @return array<string, VerificationResult> By stream
+     * @return array<string, VerificationResult|null> By stream
      *
      * @throws JsonException
      */
@@ -60,6 +78,12 @@ final readonly class StreamVerification
 
         foreach ($ranges as $name => [$from, $to]) {
             $name = (string) $name;
+            $results[$name] = null;
+
+            if ($this->streams->last($name) < $to) {
+                continue;
+            }
+
             $results[$name] = $this->streams->integrity($name)->verifyEntryRange($from, $to);
             $this->store->recordSegment($results[$name], $name);
         }

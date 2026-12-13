@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Chronicle\Entry\Entry;
 use Chronicle\Filament\ChronicleFilamentPlugin;
-use Chronicle\Filament\Jobs\VerifyLedgerJob;
+use Chronicle\Filament\Jobs\VerifyStreamsJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Support\StreamChoice;
@@ -170,7 +170,7 @@ it('queues by the number of entries of the chosen streams', function () {
     Queue::assertNothingPushed();
 
     Livewire::test(ListEntries::class)->callAction('verifyChain')->assertNotified('Chain verification queued');
-    Queue::assertPushed(VerifyLedgerJob::class, fn (VerifyLedgerJob $job): bool => $job->mode === 'chain' && $job->chainKey === '*');
+    Queue::assertPushed(VerifyStreamsJob::class, fn (VerifyStreamsJob $job): bool => $job->stream === '*' && $job->ranges === null);
 });
 
 it('queues a selection of several streams by all its entries', function () {
@@ -184,8 +184,7 @@ it('queues a selection of several streams by all its entries', function () {
     Queue::assertNothingPushed();
 
     verifySelected(Entry::query())->assertNotified('Segment verification queued');
-    Queue::assertPushed(VerifyLedgerJob::class, fn (VerifyLedgerJob $job): bool => $job->mode === 'segment'
-        && $job->ranges == ['default' => [1, 3], '12' => [1, 3]]);
+    Queue::assertPushed(VerifyStreamsJob::class, fn (VerifyStreamsJob $job): bool => $job->ranges == ['default' => [1, 3], '12' => [1, 3]]);
 });
 
 it('stops when the migrations of core have not run', function () {

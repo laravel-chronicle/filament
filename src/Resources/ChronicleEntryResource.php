@@ -13,6 +13,7 @@ use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Filament\ChronicleFilamentPlugin;
 use Chronicle\Filament\Jobs\VerifyLedgerJob;
+use Chronicle\Filament\Jobs\VerifyStreamsJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ViewEntry;
 use Chronicle\Filament\Support\AnchorState;
@@ -527,7 +528,8 @@ class ChronicleEntryResource extends Resource
     }
 
     /**
-     * Verify segments in the background.
+     * Verify segments in the background. With named streams in a job of its own,
+     * see VerifyLedgerJob.
      *
      * @param  array<string, array{int, int}>  $ranges  First and last sequence, by stream
      */
@@ -535,11 +537,11 @@ class ChronicleEntryResource extends Resource
     {
         $default = $ranges[LedgerStreams::DEFAULT] ?? null;
 
-        if (count($ranges) === 1 && $default !== null) {
+        if ($default !== null && ! app(LedgerStreams::class)->inUse()) {
             [$from, $to] = $default;
             VerifyLedgerJob::dispatch('segment', $from, $to, Auth::id(), 'segment');
         } else {
-            VerifyLedgerJob::dispatch('segment', null, null, Auth::id(), 'segment', $ranges);
+            VerifyStreamsJob::dispatch(Auth::id(), ranges: $ranges);
         }
 
         $first = implode('-', $ranges[array_key_first($ranges)]);

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use Chronicle\Filament\Jobs\ComplianceReportJob;
 use Chronicle\Filament\Jobs\ExportLedgerJob;
+use Chronicle\Filament\Jobs\ExportStreamJob;
+use Chronicle\Filament\Jobs\StreamReportJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Support\ComplianceReportStore;
 use Chronicle\Filament\Support\ExportArtifactStore;
@@ -33,17 +35,6 @@ function fileInBundle(Filesystem $disk, string $path, string $file): string
     unlink($tmp);
 
     return $contents;
-}
-
-/**
- * A job as it comes out of the queue when 1.5.0 put it in, without a stream.
- */
-function withoutStream(ExportLedgerJob|ComplianceReportJob $job): ExportLedgerJob|ComplianceReportJob
-{
-    $old = (new ReflectionClass($job))->newInstanceWithoutConstructor();
-    $old->__unserialize(array_diff_key($job->__serialize(), ['stream' => true]));
-
-    return $old;
 }
 
 it('exports the chosen stream', function (string $stream, string $name) {
@@ -104,7 +95,7 @@ it('counts the entries of the chosen stream for the queue', function () {
     Queue::assertNothingPushed();
 
     Livewire::test(ListEntries::class)->callAction('complianceReport', data: ['from' => null, 'to' => null, 'stream' => '12']);
-    Queue::assertPushed(ComplianceReportJob::class, fn (ComplianceReportJob $job): bool => $job->stream === '12');
+    Queue::assertPushed(StreamReportJob::class, fn (StreamReportJob $job): bool => $job->stream === '12');
 });
 
 it('names the stream in the messages of the jobs', function () {
@@ -113,8 +104,8 @@ it('names the stream in the messages of the jobs', function () {
     seedStream('default', 2);
     seedStream('tenant:12', 5);
 
-    (new ExportLedgerJob($user->getKey(), 'tenant:12'))->handle();
-    (new ComplianceReportJob(null, null, $user->getKey(), 'tenant:12'))->handle();
+    (new ExportStreamJob($user->getKey(), 'tenant:12'))->handle();
+    (new StreamReportJob(null, null, $user->getKey(), 'tenant:12'))->handle();
 
     $bodies = DB::table('notifications')->pluck('data')->map(fn (string $data): string => json_decode($data, true)['body']);
 
@@ -122,14 +113,12 @@ it('names the stream in the messages of the jobs', function () {
         ->and($bodies->filter(fn (string $body): bool => str_contains($body, ': 5 entries of tenant:12 for all entries.')))->toHaveCount(1);
 });
 
-it('keeps the names and messages without named streams', function (bool $old) {
+it('keeps the names and messages without named streams', function () {
     $user = userToNotify();
     $this->seedLedger(count: 3);
-    $export = new ExportLedgerJob($user->getKey());
-    $report = new ComplianceReportJob(null, null, $user->getKey());
 
-    ($old ? withoutStream($export) : $export)->handle();
-    ($old ? withoutStream($report) : $report)->handle();
+    (new ExportLedgerJob($user->getKey()))->handle();
+    (new ComplianceReportJob(null, null, $user->getKey()))->handle();
 
     $bodies = DB::table('notifications')->pluck('data')->implode("\n");
     $reports = app(ComplianceReportStore::class);
@@ -139,7 +128,7 @@ it('keeps the names and messages without named streams', function (bool $old) {
         ->and(json_decode(fileInBundle($reports->disk(), (string) $reports->latest()?->path, ComplianceReportStore::SIGNATURE), true))
         ->not->toHaveKey('stream')
         ->and($bodies)->toContain(': 3 entries, dataset hash ')->toContain(': 3 entries for all entries.');
-})->with(['new' => false, 'queued by 1.5.0' => true]);
+});
 
 it('says that a file holds one stream', function (string $action, string $with, string $without) {
     needsStreams();
@@ -186,4 +175,20 @@ it('exports nothing when the migrations of core have not run', function () {
         ->assertNotified(StreamChoice::notReady());
 
     expect(Storage::disk('local')->allFiles())->toBe([]);
+});
+
+it('queues an export of a named stream in a job that 1.5.0 does not have', function () {
+    needsStreams();
+    seedStream('default', 1);
+    Queue::fake();
+
+    Livewire::test(ListEntries::class)->callAction('exportLedger');
+    Queue::assertPushed(ExportLedgerJob::class, 1);
+
+    seedStream('tenant:12', 1);
+    app()->forgetScopedInstances();
+
+    Livewire::test(ListEntries::class)->callAction('exportLedger', data: ['stream' => 'tenant:12']);
+    Queue::assertPushed(ExportLedgerJob::class, 1);
+    Queue::assertPushed(ExportStreamJob::class, fn (ExportStreamJob $job): bool => $job->stream === 'tenant:12');
 });

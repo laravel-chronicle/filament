@@ -8,6 +8,7 @@ use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Support\VerificationRecord;
 use Chronicle\Filament\Support\VerificationResultStore;
 use Chronicle\Filament\Support\VerificationState;
+use Chronicle\Filament\Support\VerificationSummary;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 use Illuminate\Support\Str;
@@ -49,7 +50,7 @@ class VerificationHealthWidget extends StatsOverviewWidget
         }
 
         return $streams->inUse()
-            ? [$this->streamsStatus(), $this->streamsSpine($streams)]
+            ? [$this->streamsStatus($streams), $this->streamsSpine($streams)]
             : [$this->chainStatus(), $this->chainSpine($streams)];
     }
 
@@ -82,8 +83,10 @@ class VerificationHealthWidget extends StatsOverviewWidget
     /**
      * The worst state of all streams, and which or how many have it.
      */
-    protected function streamsStatus(): Stat
+    protected function streamsStatus(LedgerStreams $streams): Stat
     {
+        $emptied = count($streams->emptied());
+        $note = $emptied === 0 ? '' : '. '.$this->count($emptied).($emptied === 1 ? ' has' : ' have').' no entries left.';
         $store = app(VerificationResultStore::class);
         $states = $store->chainStates();
         $with = fn (VerificationState $state): array => array_keys($states, $state, true);
@@ -93,17 +96,17 @@ class VerificationHealthWidget extends StatsOverviewWidget
         $all = $this->count(count($states));
 
         if ($failed !== []) {
-            $more = count($failed) - LedgerStreams::NAMED;
+            return $this->stat('Chain status', VerificationState::Failed, 'Failed: '.VerificationSummary::names(array_map(strval(...), $failed)).$note);
+        }
 
-            return $this->stat('Chain status', VerificationState::Failed, 'Failed: '
-                .implode(', ', array_slice($failed, 0, LedgerStreams::NAMED))
-                .($more > 0 ? " and $more more" : ''));
+        if ($states === []) {
+            return $this->stat('Chain status', VerificationState::Unverified, ltrim($note, '. '));
         }
 
         if ($unverified > 0) {
             return $this->stat('Chain status', VerificationState::Unverified, $unverified === count($states)
-                ? 'Never verified'
-                : "$unverified of $all ".($unverified === 1 ? 'was' : 'were').' never verified');
+                ? "Never verified$note"
+                : "$unverified of $all ".($unverified === 1 ? 'was' : 'were')." never verified$note");
         }
 
         $oldest = collect($store->chainRecords())
@@ -113,8 +116,8 @@ class VerificationHealthWidget extends StatsOverviewWidget
         $checked = $oldest === null ? '' : ', oldest check '.$oldest->diffForHumans();
 
         return $stale > 0
-            ? $this->stat('Chain status', VerificationState::Stale, "$stale of $all ".($stale === 1 ? 'has' : 'have')." new entries$checked")
-            : $this->stat('Chain status', VerificationState::Verified, $all.$checked);
+            ? $this->stat('Chain status', VerificationState::Stale, "$stale of $all ".($stale === 1 ? 'has' : 'have')." new entries$checked$note")
+            : $this->stat('Chain status', VerificationState::Verified, $all.$checked.$note);
     }
 
     /**
@@ -122,7 +125,8 @@ class VerificationHealthWidget extends StatsOverviewWidget
      */
     protected function streamsSpine(LedgerStreams $streams): Stat
     {
-        $names = array_map(strval(...), array_keys($streams->heads()));
+        // Also those without entries: their checkpoints show that they had some.
+        $names = array_map(strval(...), [...array_keys($streams->heads()), ...$streams->emptied()]);
         $all = $this->count(count($names));
 
         if (count($names) > self::SPINE_STREAMS) {

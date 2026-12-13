@@ -9,6 +9,7 @@ use Chronicle\Filament\Resources\ChronicleEntryResource;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\IntegrityVerifier;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Config;
 use RuntimeException;
 
@@ -78,13 +79,18 @@ final class LedgerStreams
     }
 
     /**
-     * Whether a stream other than the default one has entries. Asked many times
-     * per page, so it is kept for the request.
+     * Whether the ledger has, or had, a stream other than the default one. Asked
+     * many times per page, so it is kept for the request.
      */
     public function inUse(): bool
     {
-        return $this->inUse ??= self::supported()
-            && array_diff(array_keys($this->heads()), [self::DEFAULT]) !== [];
+        if ($this->inUse === null) {
+            $streams = $this->read();
+
+            $this->inUse = array_diff([...array_keys($streams['heads']), ...$streams['emptied']], [self::DEFAULT]) !== [];
+        }
+
+        return $this->inUse;
     }
 
     /**
@@ -97,33 +103,63 @@ final class LedgerStreams
      */
     public function heads(): array
     {
+        return $this->read()['heads'];
+    }
+
+    /**
+     * The streams that had entries and have none left. They were pruned, or
+     * somebody deleted them.
+     *
+     * @return list<string>
+     */
+    public function emptied(): array
+    {
+        return $this->read()['emptied'];
+    }
+
+    /**
+     * @return array{heads: array<string, int>, emptied: list<string>}
+     */
+    private function read(): array
+    {
         if (! self::supported() || ! $this->ready()) {
             $head = $this->entry()->newQuery()->max('sequence');
 
-            return is_numeric($head) ? [self::DEFAULT => (int) $head] : [];
+            return ['heads' => is_numeric($head) ? [self::DEFAULT => (int) $head] : [], 'emptied' => []];
         }
 
         $entry = $this->entry();
         $registry = $this->registry();
 
-        // Through the model, so a stream its global scopes hide is not listed.
-        $head = $entry->newQuery()
+        $head = fn (Builder $entries): Builder => $entries
             ->selectRaw('max(sequence)')
             ->whereColumn($entry->getTable().'.stream', "$registry.stream");
 
         $heads = [];
+        $emptied = [];
 
+        // Through the model, so a stream its global scopes hide is not listed.
+        // Without them, such a stream is not taken for an emptied one.
         foreach ($entry->getConnection()->table($registry)
             ->select("$registry.stream")
-            ->selectSub($head, 'head')
+            ->selectSub($head($entry->newQuery()), 'head')
+            ->selectSub($head($entry->newQueryWithoutScopes()), 'last')
             ->orderBy("$registry.stream")
-            ->pluck('head', 'stream') as $stream => $sequence) {
+            ->get() as $row) {
+            ['stream' => $stream, 'head' => $sequence, 'last' => $last] = (array) $row;
+
+            if (! is_string($stream)) {
+                continue;
+            }
+
             if (is_numeric($sequence)) {
-                $heads[(string) $stream] = (int) $sequence;
+                $heads[$stream] = (int) $sequence;
+            } elseif ($last === null) {
+                $emptied[] = $stream;
             }
         }
 
-        return $heads;
+        return ['heads' => $heads, 'emptied' => $emptied];
     }
 
     /**
@@ -131,8 +167,22 @@ final class LedgerStreams
      */
     public function head(string $stream = self::DEFAULT): int
     {
-        $query = $this->entry()->newQuery();
+        return $this->highest($this->entry()->newQuery(), $stream);
+    }
 
+    /**
+     * The same, also counting what global scopes hide. Core verifies without them.
+     */
+    public function last(string $stream): int
+    {
+        return $this->highest($this->entry()->newQueryWithoutScopes(), $stream);
+    }
+
+    /**
+     * @param  Builder<Entry>  $query
+     */
+    private function highest(Builder $query, string $stream): int
+    {
         if (self::supported() && $this->ready()) {
             $query->where('stream', $stream);
         } elseif ($stream !== self::DEFAULT) {

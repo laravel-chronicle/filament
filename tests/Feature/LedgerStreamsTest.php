@@ -55,14 +55,15 @@ it('lists each stream with its own head', function () {
         ->and(LedgerStreams::of(Entry::query()->where('stream', 'acme')->firstOrFail()))->toBe('acme');
 });
 
-it('leaves out a stream whose entries were all pruned', function () {
+it('does not offer a stream whose entries are gone, and knows it was there', function () {
     needsStreams();
     seedStream('default', 3);
     seedStream('tenant:12', 3);
     DB::table('chronicle_entries')->where('stream', 'tenant:12')->delete();
 
     expect(app(LedgerStreams::class)->heads())->toBe(['default' => 3])
-        ->and(app(LedgerStreams::class)->inUse())->toBeFalse();
+        ->and(app(LedgerStreams::class)->emptied())->toBe(['tenant:12'])
+        ->and(app(LedgerStreams::class)->inUse())->toBeTrue();
 });
 
 it('verifies the stream it is asked for', function () {

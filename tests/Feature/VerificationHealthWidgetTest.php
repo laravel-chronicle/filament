@@ -163,3 +163,26 @@ it('says what to do when the migrations of core have not run', function () {
         'Spine check' => ['Unverified', 'Run php artisan chronicle:install --migrate'],
     ]);
 });
+
+it('does not hide a stream whose entries were deleted', function (string $stream) {
+    needsStreams();
+    seedStream('default', 4, 2);
+    seedStream('tenant:12', 4, 2);
+    $this->freezeTime();
+    verifyStreams('default', 'tenant:12');
+    DB::table('chronicle_entries')->where('stream', $stream)->delete();
+    $this->app->forgetScopedInstances();
+
+    expect(healthStats()['Chain status'][1])->toBe('1 stream, oldest check 0 seconds ago. 1 stream has no entries left.')
+        ->and(healthStats()['Spine check'][0])->toBe('Failed')
+        ->and(healthStats()['Spine check'][1])->toStartWith("First gap in $stream at ");
+})->with(['default', 'tenant:12']);
+
+it('verifies nothing when no stream has entries left', function () {
+    needsStreams();
+    seedStream('tenant:12', 4, 2);
+    DB::table('chronicle_entries')->delete();
+
+    expect(healthStats()['Chain status'])->toBe(['Unverified', '1 stream has no entries left.'])
+        ->and(healthStats()['Spine check'][0])->toBe('Failed');
+});

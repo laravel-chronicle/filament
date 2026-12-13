@@ -264,12 +264,17 @@ each with its own hash chain. Once a ledger has a stream other than `default`, t
 - a *Stream* column and filter, and the stream on the entry page,
 - **Verify chain** asks for a stream or all of them, and stores a result for each,
 - an entry's badge and its *Previous hash* come from its own stream,
+- the newest entry of all streams is first in the list, as every stream counts from 1,
+- a stream whose entries were deleted fails when it has checkpoints. Without them, the panel says
+  that it has no entries left, as it can also have been pruned,
 - the health widget shows the worst state of all streams. Its spine check runs on every load of
   the page, so it is left out above 50 streams,
 - **Export ledger** and **Compliance report** ask for a stream. A file holds one stream, and its
   name says which.
 
 Without named streams, or with an older core, nothing changes.
+
+Run `php artisan queue:restart` after you update the plugin.
 
 ## Verifiable export & compliance reports
 

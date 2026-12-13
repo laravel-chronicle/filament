@@ -91,3 +91,11 @@ it('sums up segments of several streams', function () {
         ->and([$failed->passed, $failed->title, $failed->body])
         ->toBe([false, 'Segments of 1 of 2 streams failed verification', '12 3-5: PayloadHashMismatch at entry 01J']);
 });
+
+it('names the checkpoint whose entry is gone', function () {
+    $result = new VerificationResult;
+    $result->fail('checkpoint_head_mismatch', 'C1');
+
+    expect(VerificationSummary::chains(['tenant:12' => $result], named: true)->body)
+        ->toBe('CheckpointHeadMismatch at checkpoint C1');
+});
