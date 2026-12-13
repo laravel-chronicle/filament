@@ -126,10 +126,11 @@ report.
 Verification is always **deliberate** - nothing verifies on a read or render path. From the
 panel you can:
 
-- **Verify chain** (header action) - the full ledger from genesis.
+- **Verify chain** (header action) - the full ledger from genesis. With [streams](#streams), all of them or one.
 - **Verify entry** (row action) - a single entry.
 - **Verify segment** (bulk action) - the selected span, anchored on the enclosing signed
-  checkpoints via core's `verifyEntryRange` (never on a selected row's stored hash).
+  checkpoints via core's `verifyEntryRange` (never on a selected row's stored hash). Rows of
+  several streams are verified as one segment per stream.
 
 Results are written to a plugin-owned, DB-backed store and surfaced as status badges
 (`Verified` / `Failed` / `Unverified` / `Stale`) and a health widget. Verifies covering more
@@ -254,6 +255,21 @@ ChronicleFilamentPlugin::make()
 
 See core's crypto-shredding, GDPR-erasure, and legal-hold guides for the underlying mechanics:
 <!-- TODO: cross-link the exact core doc URLs (Crypto-Shredding / GDPR erasure / Legal hold). -->
+
+## Streams
+
+Core 1.18 can split a ledger into [streams](https://laravel-chronicle.dev/docs/streams),
+each with its own hash chain. Once a ledger has a stream other than `default`, the panel shows it:
+
+- a *Stream* column and filter, and the stream on the entry page,
+- **Verify chain** asks for a stream or all of them, and stores a result for each,
+- an entry's badge and its *Previous hash* come from its own stream,
+- the health widget shows the worst state of all streams. Its spine check runs on every load of
+  the page, so it is left out above 50 streams,
+- **Export ledger** and **Compliance report** ask for a stream. A file holds one stream, and its
+  name says which.
+
+Without named streams, or with an older core, nothing changes.
 
 ## Verifiable export & compliance reports
 
