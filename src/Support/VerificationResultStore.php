@@ -46,9 +46,21 @@ class VerificationResultStore
             $result->isValid(),
             $result->failureType(),
             $result->entryId(),
-            $result->checked(),
+            $this->lastRead($result),
             $this->currentHeadSequence($chainKey),
         );
+    }
+
+    /**
+     * For a chain the count stored is the last entry read, which is what its
+     * state compares with the head. On a pruned stream fewer entries are read.
+     * Core before 1.18 doesn't say, and reads from entry 1.
+     */
+    protected function lastRead(object $result): int
+    {
+        $last = method_exists($result, 'toSequence') ? $result->toSequence() : null;
+
+        return is_int($last) ? $last : ($result instanceof VerificationResult ? $result->checked() : 0);
     }
 
     /**
@@ -377,8 +389,9 @@ class VerificationResultStore
             return VerificationState::Failed;
         }
 
-        // A full check reads the entries 1 to N. The stored head can be beyond them:
-        // entries came in meanwhile, or 1.5 stored the head of another stream.
+        // A chain is verified up to the last entry read. The stored head can be
+        // beyond it: entries came in meanwhile, or 1.5 stored the head of
+        // another stream.
         $through = $record->scope === 'chain'
             ? min($record->verified_through, $record->checked_count)
             : $record->verified_through;

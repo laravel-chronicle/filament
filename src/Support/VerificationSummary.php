@@ -40,19 +40,38 @@ final readonly class VerificationSummary
             return new self(false, $count === 1 ? "Stream $stream has no entries" : "$count streams have no entries", 'Nothing was verified.', nothing: true);
         }
 
-        if (! $named) {
-            return $failed === []
-                ? new self(true, 'Chain verified')
-                : new self(false, 'Chain verification failed', 'Failure: '.self::reason($failed[$stream]));
+        if (! $named || $count === 1) {
+            $start = self::start($checked[$stream] ?? null);
+            $from = $start === null ? '' : " from entry $start";
+            if ($failed !== []) {
+                return $named
+                    ? new self(false, "Stream $stream failed verification", self::describe($failed[$stream]))
+                    : new self(false, 'Chain verification failed', 'Failure: '.self::reason($failed[$stream]));
+            }
+
+            return new self(true, ($named ? "Stream $stream verified" : 'Chain verified').$from, $start === null ? null : 'Earlier entries are gone or cannot be tied to the chain, as after pruning.');
         }
 
-        if ($count === 1) {
-            return $failed === []
-                ? new self(true, "Stream $stream verified")
-                : new self(false, "Stream $stream failed verification", self::describe($failed[$stream]));
+        $notes = [];
+        $later = [];
+
+        foreach ($checked as $name => $result) {
+            $start = self::start($result);
+
+            if ($start !== null && $result->isValid()) {
+                $later[] = "$name ($start)";
+            }
         }
 
-        $note = $empty === [] ? null : e(self::names($empty).(count($empty) === 1 ? ' has no entries and was' : ' have no entries and were').' not verified.');
+        if ($failed === [] && $later !== []) {
+            $notes[] = e('From a later entry, as earlier ones are gone or cannot be tied to the chain: '.self::names($later));
+        }
+
+        if ($empty !== []) {
+            $notes[] = e(self::names($empty).(count($empty) === 1 ? ' has no entries and was' : ' have no entries and were').' not verified.');
+        }
+
+        $note = $notes === [] ? null : implode('<br>', $notes);
 
         return $failed === []
             ? new self(true, self::count($checked).' verified', $note)
@@ -102,9 +121,22 @@ final readonly class VerificationSummary
      */
     public static function job(string $mode, VerificationResult $result): self
     {
+        $start = $mode === 'chain' ? self::start($result) : null;
+
         return $result->isValid()
-            ? new self(true, ucfirst($mode).' verification passed')
+            ? new self(true, ucfirst($mode).' verification passed', $start === null ? null : "From entry $start. Earlier entries are gone or cannot be tied to the chain, as after pruning.")
             : new self(false, ucfirst($mode).' verification failed', 'Failure: '.self::reason($result));
+    }
+
+    /**
+     * The first entry a passed check read when that was not the first one, as on
+     * a pruned stream. Core before 1.18 doesn't say, and reads from entry 1.
+     */
+    private static function start(?object $result): ?int
+    {
+        $from = $result !== null && method_exists($result, 'fromSequence') ? $result->fromSequence() : null;
+
+        return is_int($from) && $from > 1 ? $from : null;
     }
 
     public function notification(): Notification

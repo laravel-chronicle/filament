@@ -9,8 +9,10 @@ use Chronicle\Filament\Resources\ChronicleEntryResource;
 use Chronicle\Hashing\ChainHasher;
 use Chronicle\Verification\CheckpointChainVerifier;
 use Chronicle\Verification\IntegrityVerifier;
+use Chronicle\Verification\VerificationResult;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Config;
+use JsonException;
 use RuntimeException;
 
 /**
@@ -222,6 +224,21 @@ final class LedgerStreams
         return $this->forStream(app(IntegrityVerifier::class), $stream);
     }
 
+    /**
+     * Verify everything a stream still holds. On a pruned stream core 1.18 starts
+     * at the first entry that is left; an older core starts at entry 1, so there
+     * a pruned stream fails as it always did.
+     *
+     * @throws JsonException
+     */
+    public function verifyWhole(string $stream): VerificationResult
+    {
+        $verifier = $this->integrity($stream);
+        $result = $this->call($verifier, 'verifyRetained');
+
+        return $result instanceof VerificationResult ? $result : $verifier->verify();
+    }
+
     public function spine(string $stream): CheckpointChainVerifier
     {
         return $this->forStream(app(CheckpointChainVerifier::class), $stream);
@@ -275,9 +292,9 @@ final class LedgerStreams
     /**
      * Call a method that core before 1.18 does not have. Null without it.
      */
-    private function call(object $target, string $method, string $stream): mixed
+    private function call(object $target, string $method, string ...$arguments): mixed
     {
-        return method_exists($target, $method) ? $target->{$method}($stream) : null;
+        return method_exists($target, $method) ? $target->{$method}(...$arguments) : null;
     }
 
     private function entry(): Entry
