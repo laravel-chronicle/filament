@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Chronicle\Filament\Jobs;
 
-use Chronicle\Filament\Support\VerificationResultStore;
-use Chronicle\Verification\IntegrityVerifier;
-use Chronicle\Verification\VerificationFailure;
-use Chronicle\Verification\VerificationResult;
-use Filament\Notifications\Notification;
+use Chronicle\Filament\Support\LedgerStreams;
+use Chronicle\Filament\Support\StreamVerification;
+use Chronicle\Filament\Support\VerificationSummary;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -19,9 +17,8 @@ use Illuminate\Support\Facades\Auth;
 use JsonException;
 
 /**
- * Queued verification of a chain or a segment for ledgers above the synchronous
- * threshold. Runs core's IntegrityVerifier, records the outcome to the result
- * store, and notifies the initiating user via a database notification.
+ * Queued verification of chains or segments for ledgers above the synchronous
+ * threshold. Stores the outcome for each stream and notifies the initiating user via a database notification.
  */
 class VerifyLedgerJob implements ShouldQueue
 {
@@ -30,59 +27,57 @@ class VerifyLedgerJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /**
+     * New arguments go last and are read with a fallback: a job that an earlier
+     * version queued comes out of the queue without them.
+     *
+     * @param  string  $mode  chain | segment
+     * @param  int|null  $fromSequence  First entry of a segment of the default stream
+     * @param  int|null  $toSequence  Its last entry
+     * @param  string  $chainKey  The stream to verify in the mode chain, LedgerStreams::ALL for each of them
+     * @param  array<string, array{int, int}>|null  $ranges  First and last entry of the segments to verify, by stream
+     */
     public function __construct(
-        public readonly string $mode,           // chain | segment
+        public readonly string $mode,
         public readonly ?int $fromSequence,
         public readonly ?int $toSequence,
         public readonly int|string|null $notifyUserId,
-        public readonly string $chainKey = 'default',
+        public readonly string $chainKey = LedgerStreams::DEFAULT,
+        public readonly ?array $ranges = null,
     ) {
         //
     }
 
     /**
-     * Run the verifier for the job's mode (chain or segment), record the outcome
-     * to the result store, and notify the initiating user.
+     * Verify what the job was made for, store the outcome per stream, and notify
+     * the initiating user once.
      *
      * @throws JsonException
      */
     public function handle(): void
     {
-        $verifier = app(IntegrityVerifier::class);
+        $verification = app(StreamVerification::class);
+        $named = app(LedgerStreams::class)->inUse();
 
-        $result = $this->mode === 'segment'
-            ? $verifier->verifyEntryRange((int) $this->fromSequence, (int) $this->toSequence)
-            : $verifier->verify();
+        if ($this->mode === 'segment') {
+            $ranges = $this->ranges ?? [LedgerStreams::DEFAULT => [(int) $this->fromSequence, (int) $this->toSequence]];
 
-        $this->mode === 'segment'
-            ? app(VerificationResultStore::class)->recordSegment($result)
-            : app(VerificationResultStore::class)->recordChain($result, $this->chainKey);
-
-        $this->notify($result);
-    }
-
-    /**
-     * Send the initiating user a pass/fail database notification, decoding the
-     * failure case on failure. No-op when there is no user to notify.
-     */
-    protected function notify(VerificationResult $result): void
-    {
-        $user = $this->resolveUser();
-
-        if ($user === null) {
-            return;
+            $results = $verification->segments($ranges);
+            $summary = VerificationSummary::segments($results, $ranges, $named);
+        } else {
+            $results = $verification->chains($this->chainKey);
+            $summary = VerificationSummary::chains($results, $named);
         }
 
-        $notification = Notification::make()
-            ->title($result->isValid()
-                ? ucfirst($this->mode).' verification passed'
-                : ucfirst($this->mode).' verification failed');
+        if (! $named && isset($results[LedgerStreams::DEFAULT])) {
+            $summary = VerificationSummary::job($this->mode, $results[LedgerStreams::DEFAULT]);
+        }
 
-        $result->isValid()
-            ? $notification->success()
-            : $notification->danger()->body('Failure: '.(VerificationFailure::tryFrom((string) $result->failureType())->name ?? 'unknown'));
+        $user = $this->resolveUser();
 
-        $notification->sendToDatabase($user);
+        if ($user !== null) {
+            $summary->notification()->sendToDatabase($user);
+        }
     }
 
     /**

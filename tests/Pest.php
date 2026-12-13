@@ -5,8 +5,12 @@ declare(strict_types=1);
 use Chronicle\ChronicleServiceProvider;
 use Chronicle\Entry\Entry;
 use Chronicle\Filament\Support\LedgerStreams;
+use Chronicle\Filament\Tests\Fixtures\NotifiableUser;
 use Chronicle\Filament\Tests\TestCase;
 use Chronicle\Testing\LedgerSeeder;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Schema;
 
 pest()->extends(TestCase::class)->in(__DIR__);
 
@@ -48,4 +52,28 @@ function withoutStreamMigrations(): void
             (require (string) $migration)->down();
         }
     }
+}
+
+/**
+ * A user whose notifications are stored, with the tables that takes.
+ */
+function userToNotify(): NotifiableUser
+{
+    Config::set('auth.providers.users.model', NotifiableUser::class);
+
+    Schema::create('users', function (Blueprint $table): void {
+        $table->id();
+        $table->string('name')->nullable();
+    });
+
+    Schema::create('notifications', function (Blueprint $table): void {
+        $table->uuid('id')->primary();
+        $table->string('type');
+        $table->morphs('notifiable');
+        $table->text('data');
+        $table->timestamp('read_at')->nullable();
+        $table->timestamps();
+    });
+
+    return NotifiableUser::query()->create(['name' => 'Auditor']);
 }
