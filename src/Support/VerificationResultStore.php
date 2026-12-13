@@ -117,10 +117,6 @@ class VerificationResultStore
      */
     public function entryState(string $entryId): VerificationState
     {
-        if ($this->primedEntries !== null && array_key_exists($entryId, $this->primedEntries)) {
-            return $this->effectiveState($this->primedEntries[$entryId]);
-        }
-
         return $this->effectiveState($this->entryRecord($entryId));
     }
 
@@ -136,10 +132,15 @@ class VerificationResultStore
     }
 
     /**
-     * The raw stored record for an entry, or null if never verified.
+     * The raw stored record for an entry, or null if never verified. Served from
+     * the primed memo when a render has primed it.
      */
     public function entryRecord(string $entryId): ?VerificationRecord
     {
+        if ($this->primedEntries !== null && array_key_exists($entryId, $this->primedEntries)) {
+            return $this->primedEntries[$entryId];
+        }
+
         return VerificationRecord::query()
             ->where('scope', 'entry')
             ->where('subject_key', $entryId)
