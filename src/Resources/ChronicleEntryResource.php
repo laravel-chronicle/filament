@@ -168,13 +168,20 @@ class ChronicleEntryResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->defaultSort('sequence', 'desc')
+            // Every stream counts from 1. The ids follow the time of writing.
+            ->defaultSort(fn (): string => app(LedgerStreams::class)->inUse() ? 'id' : 'sequence', 'desc')
             ->deferLoading()
             ->persistFiltersInSession()
             ->columns([
                 TextColumn::make('sequence')
                     ->label('#')
                     ->sortable(),
+                TextColumn::make('stream')
+                    ->badge()
+                    ->color('gray')
+                    ->visible(fn (): bool => app(LedgerStreams::class)->inUse())
+                    ->state(fn (Entry $record): string => LedgerStreams::of($record))
+                    ->toggleable(),
                 TextColumn::make('created_at')
                     ->label('Recorded')
                     ->dateTime()
@@ -227,6 +234,17 @@ class ChronicleEntryResource extends Resource
                     ->toggleable(),
             ])
             ->filters([
+                SelectFilter::make('stream')
+                    ->visible(fn (): bool => app(LedgerStreams::class)->inUse())
+                    ->searchable()
+                    ->options(fn (): array => app(LedgerStreams::class)->options())
+                    ->query(function (Builder $query, array $data): Builder {
+                        $value = $data['value'] ?? null;
+
+                        // A name like 12 can arrive as a number, which PostgreSQL
+                        // does not compare with text.
+                        return is_scalar($value) && $value !== '' ? $query->where('stream', (string) $value) : $query;
+                    }),
                 SelectFilter::make('action')
                     ->options(fn (): array => Entry::query()
                         ->select('action')
@@ -570,6 +588,11 @@ class ChronicleEntryResource extends Resource
                 ->collapsible()
                 ->components([
                     TextEntry::make('sequence')->label('Sequence #'),
+                    TextEntry::make('stream')
+                        ->badge()
+                        ->color('gray')
+                        ->visible(fn (): bool => app(LedgerStreams::class)->inUse())
+                        ->state(fn (Entry $record): string => LedgerStreams::of($record)),
                     TextEntry::make('created_at')->label('Recorded')->dateTime(),
                     TextEntry::make('action')->badge(),
                     TextEntry::make('correlation_id')->label('Correlation ID')->placeholder('-'),
