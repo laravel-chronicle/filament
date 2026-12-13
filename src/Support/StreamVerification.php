@@ -57,7 +57,7 @@ final readonly class StreamVerification
                 $results[$name] = $spine;
             }
 
-            $results[$name] ??= $this->streams->integrity($name)->verify();
+            $results[$name] ??= $this->streams->verifyWhole($name);
             $this->store->recordChain($results[$name], $name);
         }
 

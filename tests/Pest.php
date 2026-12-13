@@ -8,6 +8,7 @@ use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Tests\Fixtures\NotifiableUser;
 use Chronicle\Filament\Tests\TestCase;
 use Chronicle\Testing\LedgerSeeder;
+use Chronicle\Verification\IntegrityVerifier;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
@@ -76,4 +77,19 @@ function userToNotify(): NotifiableUser
     });
 
     return NotifiableUser::query()->create(['name' => 'Auditor']);
+}
+
+function needsRetained(): void
+{
+    if (! method_exists(IntegrityVerifier::class, 'verifyRetained')) {
+        test()->markTestSkipped('Core verifies a pruned ledger from 1.18.');
+    }
+}
+
+/**
+ * Remove the oldest entries of a stream, as chronicle:prune --force does.
+ */
+function pruneThrough(string $stream, int $sequence): void
+{
+    Entry::query()->toBase()->where('stream', $stream)->where('sequence', '<=', $sequence)->delete();
 }
