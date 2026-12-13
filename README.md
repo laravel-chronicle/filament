@@ -126,7 +126,7 @@ report.
 Verification is always **deliberate** - nothing verifies on a read or render path. From the
 panel you can:
 
-- **Verify chain** (header action) - the full ledger from genesis. With [streams](#streams), all of them or one. On a pruned ledger with core 1.18, everything that is left, and it says from which entry.
+- **Verify chain** (header action) - the full ledger from genesis. With [streams](#streams), all of them or one. On a pruned ledger with core 1.18, what is left, and it says from which entry.
 - **Verify entry** (row action) - a single entry.
 - **Verify segment** (bulk action) - the selected span, anchored on the enclosing signed
   checkpoints via core's `verifyEntryRange` (never on a selected row's stored hash). Rows of

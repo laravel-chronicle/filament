@@ -49,7 +49,7 @@ final readonly class VerificationSummary
                     : new self(false, 'Chain verification failed', 'Failure: '.self::reason($failed[$stream]));
             }
 
-            return new self(true, ($named ? "Stream $stream verified" : 'Chain verified').$from, $start === null ? null : 'Earlier entries are gone, as after pruning.');
+            return new self(true, ($named ? "Stream $stream verified" : 'Chain verified').$from, $start === null ? null : 'Earlier entries are gone or cannot be tied to the chain, as after pruning.');
         }
 
         $notes = [];
@@ -64,7 +64,7 @@ final readonly class VerificationSummary
         }
 
         if ($failed === [] && $later !== []) {
-            $notes[] = e('From a later entry, as earlier ones are gone: '.self::names($later));
+            $notes[] = e('From a later entry, as earlier ones are gone or cannot be tied to the chain: '.self::names($later));
         }
 
         if ($empty !== []) {
@@ -124,7 +124,7 @@ final readonly class VerificationSummary
         $start = $mode === 'chain' ? self::start($result) : null;
 
         return $result->isValid()
-            ? new self(true, ucfirst($mode).' verification passed', $start === null ? null : "From entry $start. Earlier entries are gone, as after pruning.")
+            ? new self(true, ucfirst($mode).' verification passed', $start === null ? null : "From entry $start. Earlier entries are gone or cannot be tied to the chain, as after pruning.")
             : new self(false, ucfirst($mode).' verification failed', 'Failure: '.self::reason($result));
     }
 

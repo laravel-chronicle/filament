@@ -75,5 +75,5 @@ it('says from where it verified', function () {
     $this->seedLedger(count: 12, checkpointEvery: 4);
     pruneThrough('default', 6);
 
-    Livewire::test(ListEntries::class)->callAction('verifyChain')->assertNotified('Chain verified from entry 7');
+    Livewire::test(ListEntries::class)->callAction('verifyChain')->assertNotified('Chain verified from entry 8');
 });

@@ -33,7 +33,7 @@ A stream whose entries were deleted stays visible: the spine check and *Verify c
 
 On every ledger:
 
-- *Verify chain* failed on every pruned ledger, at the first entry that is left. With core 1.18 it verifies what is left and says from which entry, as `chronicle:verify --resume` does. Entries deleted from the front look the same as pruned ones. With an older core it fails as before (#84).
+- *Verify chain* failed on every pruned ledger, at the first entry that is left. With core 1.18 it verifies what is left, as `chronicle:verify --resume` does, and says from which entry. That is the entry after the oldest one left: nothing ties the oldest one, or an entry kept by a legal hold in front of the gap, to the chain. Entries deleted from the front look the same as pruned ones. With an older core it fails as before (#84).
 - With recent versions of Filament, the list page loaded the stored results about 15 times, and the tooltip ran one query per row. Each is now loaded once.
 
 ### Internal
