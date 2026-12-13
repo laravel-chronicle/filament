@@ -52,6 +52,26 @@ it('verifies a segment and notifies the user of a failure', function () {
 
     (new VerifyLedgerJob('segment', 1, 6, $user->getKey(), 'segment'))->handle();
 
-    expect(app(VerificationResultStore::class)->chainState('segment'))->toBe(VerificationState::Failed)
+    expect(app(VerificationResultStore::class)->segmentState())->toBe(VerificationState::Failed)
         ->and($user->notifications()->count())->toBe(1);
 });
+
+it('keeps its messages on a ledger without named streams', function (string $mode, bool $tampered, string $title, ?string $body) {
+    $this->seedLedger(count: 3, checkpointEvery: 3);
+    $user = NotifiableUser::query()->create(['name' => 'Ada']);
+
+    if ($tampered) {
+        Entry::query()->toBase()->where('sequence', 2)->update(['payload' => json_encode(['tampered' => true])]);
+    }
+
+    (new VerifyLedgerJob($mode, 1, 3, $user->getKey()))->handle();
+
+    $data = json_decode((string) DB::table('notifications')->value('data'), true);
+
+    expect($data['title'])->toBe($title)->and($data['body'])->toBe($body);
+})->with([
+    ['chain', false, 'Chain verification passed', null],
+    ['chain', true, 'Chain verification failed', 'Failure: PayloadHashMismatch'],
+    ['segment', false, 'Segment verification passed', null],
+    ['segment', true, 'Segment verification failed', 'Failure: PayloadHashMismatch'],
+]);

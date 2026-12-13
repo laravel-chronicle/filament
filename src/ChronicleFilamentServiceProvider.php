@@ -6,6 +6,7 @@ namespace Chronicle\Filament;
 
 use Chronicle\Entry\Entry;
 use Chronicle\Filament\Policies\EntryPolicy;
+use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Support\SubjectErasureStore;
 use Chronicle\Filament\Support\VerificationResultStore;
 use Illuminate\Support\Facades\Config;
@@ -43,6 +44,8 @@ final class ChronicleFilamentServiceProvider extends PackageServiceProvider
         // Shared so a render's prime() (list page / detail page) is visible to the
         // erasure column and detail closures - mirrors VerificationResultStore.
         $this->app->singleton(SubjectErasureStore::class);
+        // Keeps for a request whether the ledger uses streams.
+        $this->app->scoped(LedgerStreams::class);
     }
 
     /**

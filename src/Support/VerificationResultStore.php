@@ -10,7 +10,7 @@ use Chronicle\Verification\EntryVerificationResult;
 use Chronicle\Verification\VerificationFailure;
 use Chronicle\Verification\VerificationResult;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 
 /**
  * Records and reads back verification outcomes for chains, segments, and entries,
@@ -28,20 +28,43 @@ class VerificationResultStore
      */
     protected ?array $primedEntries = null;
 
-    protected ?int $headSequence = null;
+    /**
+     * The head of the stream of each primed entry, by entry id.
+     *
+     * @var array<string, int>
+     */
+    protected array $primedHeads = [];
 
     /**
-     * Record the outcome of a chain or segment verification under the given key.
+     * Record the outcome of verifying a whole stream. Its name is the key.
      */
     public function recordChain(VerificationResult $result, string $chainKey = 'default'): VerificationRecord
     {
         return $this->upsert(
             'chain',
-            $chainKey,
+            $this->streamKey($chainKey),
             $result->isValid(),
             $result->failureType(),
             $result->entryId(),
             $result->checked(),
+            $this->currentHeadSequence($chainKey),
+        );
+    }
+
+    /**
+     * Record the outcome of verifying a range of a stream. The latest one of
+     * each stream is kept.
+     */
+    public function recordSegment(VerificationResult $result, string $stream = LedgerStreams::DEFAULT): VerificationRecord
+    {
+        return $this->upsert(
+            'segment',
+            $this->streamKey($stream),
+            $result->isValid(),
+            $result->failureType(),
+            $result->entryId(),
+            $result->checked(),
+            $this->currentHeadSequence($stream),
         );
     }
 
@@ -57,6 +80,7 @@ class VerificationResultStore
             $result->failureCode(),
             $result->isValid() ? null : $entryId,
             1,
+            $this->headsOfEntries([$entryId])[$entryId] ?? 0,
         );
     }
 
@@ -73,6 +97,7 @@ class VerificationResultStore
             $valid ? null : VerificationFailure::AnchorInvalid->value,
             null,
             1,
+            $this->currentHeadSequence(),
         );
     }
 
@@ -104,11 +129,58 @@ class VerificationResultStore
     }
 
     /**
-     * The effective verification state for a chain or segment key.
+     * The effective verification state of a stream.
      */
     public function chainState(string $chainKey = 'default'): VerificationState
     {
-        return $this->effectiveState($this->chainRecord($chainKey));
+        return $this->effectiveState($this->chainRecord($chainKey), $this->currentHeadSequence($chainKey));
+    }
+
+    /**
+     * The effective state of the latest range that was verified of a stream.
+     */
+    public function segmentState(string $stream = LedgerStreams::DEFAULT): VerificationState
+    {
+        return $this->effectiveState($this->segmentRecord($stream), $this->currentHeadSequence($stream));
+    }
+
+    /**
+     * The effective state of every stream that has entries, by name.
+     *
+     * @return array<string, VerificationState>
+     */
+    public function chainStates(): array
+    {
+        $records = $this->chainRecords();
+        $states = [];
+
+        foreach (app(LedgerStreams::class)->heads() as $stream => $head) {
+            $states[$stream] = $this->effectiveState($records[$stream] ?? null, $head);
+        }
+
+        return $states;
+    }
+
+    /**
+     * The stored records of the streams that have entries, by name. Streams that
+     * were never verified are not in it.
+     *
+     * @return array<string, VerificationRecord>
+     */
+    public function chainRecords(): array
+    {
+        $stored = VerificationRecord::query()->where('scope', 'chain')->get()->keyBy('subject_key');
+        $records = [];
+
+        foreach (array_keys(app(LedgerStreams::class)->heads()) as $stream) {
+            $record = $stored->get($this->streamKey((string) $stream));
+
+            if ($record !== null) {
+                $records[$stream] = $record;
+            }
+        }
+
+        return $records;
     }
 
     /**
@@ -117,17 +189,31 @@ class VerificationResultStore
      */
     public function entryState(string $entryId): VerificationState
     {
-        return $this->effectiveState($this->entryRecord($entryId));
+        return $this->effectiveState(
+            $this->entryRecord($entryId),
+            $this->primedHeads[$entryId] ?? $this->headsOfEntries([$entryId])[$entryId] ?? 0,
+        );
     }
 
     /**
-     * The raw stored record for a chain or segment key, or null if never verified.
+     * The raw stored record for a stream, or null if never verified.
      */
     public function chainRecord(string $chainKey = 'default'): ?VerificationRecord
     {
         return VerificationRecord::query()
             ->where('scope', 'chain')
-            ->where('subject_key', $chainKey)
+            ->where('subject_key', $this->streamKey($chainKey))
+            ->first();
+    }
+
+    /**
+     * The record of the latest range that was verified of a stream, or null.
+     */
+    public function segmentRecord(string $stream = LedgerStreams::DEFAULT): ?VerificationRecord
+    {
+        return VerificationRecord::query()
+            ->where('scope', 'segment')
+            ->where('subject_key', $this->streamKey($stream))
             ->first();
     }
 
@@ -148,7 +234,7 @@ class VerificationResultStore
     }
 
     /**
-     * Load the stored records and chain head for a page of entries in one query,
+     * Load the stored records and the heads of their streams for a page of entries,
      * memorizing them so subsequent entryState() calls issue no per-row queries.
      *
      * @param  iterable<int, string>  $entryIds
@@ -159,9 +245,8 @@ class VerificationResultStore
             array_map('strval', is_array($entryIds) ? $entryIds : iterator_to_array($entryIds))
         );
 
-        // Cache the head once for this primed render so per-row badges stay
-        // query-free; only primeEntries() may hold this memo (see currentHeadSequence).
-        $this->headSequence = $this->queryHeadSequence();
+        // Kept for this primed render only, so per-row badges stay query-free.
+        $this->primedHeads = $this->headsOfEntries($ids);
 
         $records = VerificationRecord::query()
             ->where('scope', 'entry')
@@ -177,62 +262,104 @@ class VerificationResultStore
 
     /**
      * The entry ids currently in the given effective state, for the table filter.
-     * Verified/stale are split by whether the record covers the current head;
+     * Verified/stale are split by whether the record covers the head of the
+     * entry's stream, so a record whose entry was pruned is in neither;
      * unverified (absence of a record) is handled by the filter via whereNotIn.
      *
      * @return array<int, string>
      */
     public function entryIdsWithState(VerificationState $state): array
     {
-        $head = $this->currentHeadSequence();
-
         $query = VerificationRecord::query()->where('scope', 'entry');
 
         return match ($state) {
-            VerificationState::Failed => $this->subjectKeys($query->where('state', 'failed')),
-            VerificationState::Verified => $this->subjectKeys($query->where('state', 'verified')
-                ->where('verified_through', '>=', $head)),
-            VerificationState::Stale => $this->subjectKeys($query->where('state', 'verified')
-                ->where('verified_through', '<', $head)),
+            VerificationState::Failed => $this->subjectKeysOf($query->where('state', 'failed')->get()),
+            VerificationState::Verified,
+            VerificationState::Stale => $this->passedWithState($query->where('state', 'verified'), $state),
             VerificationState::Unverified => [], // absence of a record - handled by the filter via whereNotIn
         };
     }
 
     /**
-     * Pluck the subject keys (entry ids) from a record query.
+     * The subject keys (entry ids) of records.
      *
-     * @param  Builder<VerificationRecord>  $query
+     * @param  Collection<int, VerificationRecord>  $records
      * @return array<int, string>
      */
-    protected function subjectKeys(Builder $query): array
+    protected function subjectKeysOf(Collection $records): array
     {
-        return $query->get()
+        return $records
             ->map(fn (VerificationRecord $record): string => $record->subject_key)
             ->values()
             ->all();
     }
 
     /**
-     * The highest entry sequence in the ledger - the chain head against which a
-     * stored record is judged current or stale.
+     * The entry ids of passed records that are verified, or stale.
+     *
+     * @param  Builder<VerificationRecord>  $query
+     * @return array<int, string>
      */
-    public function currentHeadSequence(): int
+    protected function passedWithState(Builder $query, VerificationState $state): array
     {
-        // Use the primed memo only when a render has primed it; otherwise query
-        // fresh every call so freshly-appended entries flip verified -> stale.
-        return $this->headSequence ?? $this->queryHeadSequence();
+        $ids = [];
+
+        // In chunks, as the records can be in another database than the ledger.
+        foreach ($query->get()->chunk(500) as $records) {
+            $heads = $this->headsOfEntries($this->subjectKeysOf($records));
+
+            foreach ($records as $record) {
+                $head = $heads[$record->subject_key] ?? null;
+
+                if ($head !== null && $this->effectiveState($record, $head) === $state) {
+                    $ids[] = $record->subject_key;
+                }
+            }
+        }
+
+        return $ids;
     }
 
     /**
-     * Query the chain head sequence fresh from the configured entry model.
+     * The head of a stream: its highest sequence, against which a stored record
+     * is judged current or stale. Read fresh, so a new entry makes it stale.
      */
-    protected function queryHeadSequence(): int
+    public function currentHeadSequence(string $stream = LedgerStreams::DEFAULT): int
     {
-        /** @var class-string<Model> $model */
-        $model = ChronicleEntryResource::getModel();
-        $max = $model::query()->max('sequence');
+        return app(LedgerStreams::class)->head($stream);
+    }
 
-        return is_numeric($max) ? (int) $max : 0;
+    /**
+     * The head of the stream of each entry, by entry id. An entry that is not in
+     * the ledger is left out.
+     *
+     * @param  array<int, string>  $entryIds
+     * @return array<string, int>
+     */
+    protected function headsOfEntries(array $entryIds): array
+    {
+        $streams = app(LedgerStreams::class);
+        $named = $streams->inUse();
+        $heads = $named ? $streams->heads() : [LedgerStreams::DEFAULT => $streams->head()];
+        $model = ChronicleEntryResource::getModel();
+        $result = [];
+
+        foreach ($model::query()->whereKey($entryIds)->get($named ? ['id', 'stream'] : ['id']) as $entry) {
+            $result[$entry->id] = $heads[LedgerStreams::of($entry)] ?? 0;
+        }
+
+        return $result;
+    }
+
+    /**
+     * The key a stream's records are stored under: its name. One with capitals
+     * gets a suffix that no name can have, as MySQL compares keys without regard
+     * to case and would mix up Tenant:1 and tenant:1. So does "segment", where
+     * version 1.5 stored the result of a segment check.
+     */
+    protected function streamKey(string $stream): string
+    {
+        return $stream === strtolower($stream) && $stream !== 'segment' ? $stream : $stream.'#'.hash('crc32b', $stream);
     }
 
     /**
@@ -240,7 +367,7 @@ class VerificationResultStore
      * failed when the record failed, stale when verified before later entries
      * were appended, otherwise verified.
      */
-    protected function effectiveState(?VerificationRecord $record): VerificationState
+    protected function effectiveState(?VerificationRecord $record, int $head): VerificationState
     {
         if ($record === null) {
             return VerificationState::Unverified;
@@ -250,7 +377,13 @@ class VerificationResultStore
             return VerificationState::Failed;
         }
 
-        if ($record->verified_through < $this->currentHeadSequence()) {
+        // A full check reads the entries 1 to N. The stored head can be beyond them:
+        // entries came in meanwhile, or 1.5 stored the head of another stream.
+        $through = $record->scope === 'chain'
+            ? min($record->verified_through, $record->checked_count)
+            : $record->verified_through;
+
+        if ($through < $head) {
             return VerificationState::Stale;
         }
 
@@ -267,17 +400,18 @@ class VerificationResultStore
         bool $valid,
         ?string $failureCode,
         ?string $failedEntryId,
-        int $checked
+        int $checked,
+        int $verifiedThrough,
     ): VerificationRecord {
         $this->primedEntries = null; // invalidate the badge memo after a write
-        $this->headSequence = null;
+        $this->primedHeads = [];
 
         $record = VerificationRecord::query()->firstOrNew(['scope' => $scope, 'subject_key' => $key]);
         $record->state = $valid ? 'verified' : 'failed';
         $record->failure_code = $valid ? null : $failureCode;
         $record->failed_entry_id = $failedEntryId;
         $record->checked_count = $checked;
-        $record->verified_through = $this->currentHeadSequence();
+        $record->verified_through = $verifiedThrough;
         $record->last_verified_at = CarbonImmutable::now();
         $record->save();
 

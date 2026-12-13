@@ -13,21 +13,25 @@ use Chronicle\Entry\Entry;
 use Chronicle\Facades\Chronicle;
 use Chronicle\Filament\ChronicleFilamentPlugin;
 use Chronicle\Filament\Jobs\VerifyLedgerJob;
+use Chronicle\Filament\Jobs\VerifyStreamsJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ViewEntry;
 use Chronicle\Filament\Support\AnchorState;
 use Chronicle\Filament\Support\ErasureState;
 use Chronicle\Filament\Support\KeyRingSnapshot;
+use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Support\PreviousHash;
 use Chronicle\Filament\Support\ReferenceLabel;
 use Chronicle\Filament\Support\SigningKeyState;
+use Chronicle\Filament\Support\StreamChoice;
+use Chronicle\Filament\Support\StreamVerification;
 use Chronicle\Filament\Support\SubjectErasureStore;
 use Chronicle\Filament\Support\VerificationResultStore;
 use Chronicle\Filament\Support\VerificationState;
+use Chronicle\Filament\Support\VerificationSummary;
 use Chronicle\Lifecycle\LegalHold;
 use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\EntryVerifier;
-use Chronicle\Verification\IntegrityVerifier;
 use Chronicle\Verification\VerificationFailure;
 use Closure;
 use Filament\Actions\Action;
@@ -165,13 +169,20 @@ class ChronicleEntryResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->defaultSort('sequence', 'desc')
+            // Every stream counts from 1. The ids follow the time of writing.
+            ->defaultSort(fn (): string => app(LedgerStreams::class)->inUse() ? 'id' : 'sequence', 'desc')
             ->deferLoading()
             ->persistFiltersInSession()
             ->columns([
                 TextColumn::make('sequence')
                     ->label('#')
                     ->sortable(),
+                TextColumn::make('stream')
+                    ->badge()
+                    ->color('gray')
+                    ->visible(fn (): bool => app(LedgerStreams::class)->inUse())
+                    ->state(fn (Entry $record): string => LedgerStreams::of($record))
+                    ->toggleable(),
                 TextColumn::make('created_at')
                     ->label('Recorded')
                     ->dateTime()
@@ -224,6 +235,17 @@ class ChronicleEntryResource extends Resource
                     ->toggleable(),
             ])
             ->filters([
+                SelectFilter::make('stream')
+                    ->visible(fn (): bool => app(LedgerStreams::class)->inUse())
+                    ->searchable()
+                    ->options(fn (): array => app(LedgerStreams::class)->options())
+                    ->query(function (Builder $query, array $data): Builder {
+                        $value = $data['value'] ?? null;
+
+                        // A name like 12 can arrive as a number, which PostgreSQL
+                        // does not compare with text.
+                        return is_scalar($value) && $value !== '' ? $query->where('stream', (string) $value) : $query;
+                    }),
                 SelectFilter::make('action')
                     ->options(fn (): array => Entry::query()
                         ->select('action')
@@ -433,6 +455,10 @@ class ChronicleEntryResource extends Resource
                             return;
                         }
 
+                        if (! StreamChoice::ready()) {
+                            return;
+                        }
+
                         $result = app(EntryVerifier::class)->verify($record->id);
                         app(VerificationResultStore::class)->recordEntry($record->id, $result);
 
@@ -464,11 +490,17 @@ class ChronicleEntryResource extends Resource
                                 return;
                             }
 
+                            if (! StreamChoice::ready()) {
+                                return;
+                            }
+
+                            // Each stream has its own numbers, so the rows of
+                            // different streams are different segments.
                             $sequences = [];
 
                             foreach ($records as $record) {
                                 if ($record instanceof Entry) {
-                                    $sequences[] = $record->sequence;
+                                    $sequences[LedgerStreams::of($record)][] = $record->sequence;
                                 }
                             }
 
@@ -476,37 +508,53 @@ class ChronicleEntryResource extends Resource
                                 return;
                             }
 
-                            $min = min($sequences);
-                            $max = max($sequences);
-                            $span = $max - $min + 1;
-                            $threshold = Config::integer('chronicle-filament.verification.queue_threshold', 1000);
+                            $ranges = array_map(fn (array $numbers): array => [min($numbers), max($numbers)], $sequences);
+                            $span = array_sum(array_map(fn (array $range): int => $range[1] - $range[0] + 1, $ranges));
 
-                            if ($span > $threshold) {
-                                VerifyLedgerJob::dispatch('segment', $min, $max, Auth::id(), 'segment');
-
-                                Notification::make()
-                                    ->title('Segment verification queued')
-                                    ->body("Verifying entries $min-$max in the background.")
-                                    ->info()
-                                    ->send();
+                            if ($span > Config::integer('chronicle-filament.verification.queue_threshold', 1000)) {
+                                static::queueSegments($ranges);
 
                                 return;
                             }
 
-                            $result = app(IntegrityVerifier::class)->verifyEntryRange($min, $max);
-                            app(VerificationResultStore::class)->recordChain($result, 'segment');
-
-                            $notification = Notification::make()
-                                ->title($result->isValid() ? "Segment $min-$max verified" : "Segment $min-$max verification failed");
-
-                            $result->isValid()
-                                ? $notification->success()->send()
-                                : $notification->danger()->body(
-                                    'First failure at entry '.((string) $result->entryId()).': '.(VerificationFailure::tryFrom((string) $result->failureType())->name ?? 'unknown'),
-                                )->send();
+                            VerificationSummary::segments(
+                                app(StreamVerification::class)->segments($ranges),
+                                $ranges,
+                                app(LedgerStreams::class)->inUse(),
+                            )->notification()->send();
                         }),
                 ]),
             ]);
+    }
+
+    /**
+     * Verify segments in the background. With named streams in a job of its own,
+     * see VerifyLedgerJob.
+     *
+     * @param  array<string, array{int, int}>  $ranges  First and last sequence, by stream
+     */
+    protected static function queueSegments(array $ranges): void
+    {
+        $default = $ranges[LedgerStreams::DEFAULT] ?? null;
+
+        if ($default !== null && ! app(LedgerStreams::class)->inUse()) {
+            [$from, $to] = $default;
+            VerifyLedgerJob::dispatch('segment', $from, $to, Auth::id(), 'segment');
+        } else {
+            VerifyStreamsJob::dispatch(Auth::id(), ranges: $ranges);
+        }
+
+        $first = implode('-', $ranges[array_key_first($ranges)]);
+
+        Notification::make()
+            ->title('Segment verification queued')
+            ->body(match (true) {
+                count($ranges) > 1 => 'Verifying segments of '.count($ranges).' streams in the background.',
+                $default !== null => "Verifying entries $first in the background.",
+                default => "Verifying entries $first of ".array_key_first($ranges).' in the background.',
+            })
+            ->info()
+            ->send();
     }
 
     /**
@@ -542,6 +590,11 @@ class ChronicleEntryResource extends Resource
                 ->collapsible()
                 ->components([
                     TextEntry::make('sequence')->label('Sequence #'),
+                    TextEntry::make('stream')
+                        ->badge()
+                        ->color('gray')
+                        ->visible(fn (): bool => app(LedgerStreams::class)->inUse())
+                        ->state(fn (Entry $record): string => LedgerStreams::of($record)),
                     TextEntry::make('created_at')->label('Recorded')->dateTime(),
                     TextEntry::make('action')->badge(),
                     TextEntry::make('correlation_id')->label('Correlation ID')->placeholder('-'),

@@ -40,11 +40,13 @@ final class ComplianceReportStore
      * Zip a report's HTML and signature into a uniquely named bundle under the
      * reports prefix on the exports disk.
      *
+     * @param  string  $stream  The stream the report covers
+     *
      * @throws JsonException
      */
-    public function store(ComplianceReportResult $result): ComplianceReportArtifact
+    public function store(ComplianceReportResult $result, string $stream = LedgerStreams::DEFAULT): ComplianceReportArtifact
     {
-        $name = 'chronicle-report-'.CarbonImmutable::now()->format('Ymd-His').'-'.Str::lower(Str::random(8)).'.zip';
+        $name = StreamChoice::fileName('chronicle-report-', $stream).CarbonImmutable::now()->format('Ymd-His').'-'.Str::lower(Str::random(8)).'.zip';
         $relativePath = $this->prefix().$name;
 
         $tmpZip = tempnam(sys_get_temp_dir(), 'chronicle-report-zip-');
@@ -66,7 +68,7 @@ final class ComplianceReportStore
         }
 
         $zip->addFromString(self::REPORT_HTML, $result->html);
-        $zip->addFromString(self::SIGNATURE, $this->signatureJson($result));
+        $zip->addFromString(self::SIGNATURE, $this->signatureJson($result, $stream));
         $zip->close();
 
         $this->disk()->put($relativePath, (string) file_get_contents($tmpZip));
@@ -113,7 +115,7 @@ final class ComplianceReportStore
      *
      * @throws JsonException
      */
-    protected function signatureJson(ComplianceReportResult $result): string
+    protected function signatureJson(ComplianceReportResult $result, string $stream): string
     {
         return json_encode([
             'reportHash' => $result->reportHash,
@@ -125,6 +127,7 @@ final class ComplianceReportStore
             'generatedAt' => $result->generatedAt->toIso8601String(),
             'from' => $result->from?->toIso8601String(),
             'to' => $result->to?->toIso8601String(),
+            ...($stream === LedgerStreams::DEFAULT ? [] : ['stream' => $stream]),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 

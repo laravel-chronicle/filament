@@ -110,7 +110,7 @@ it('denies the verifySegment bulk action at execution when the caller cannot ver
     (reachTableBulkClosure('verifySegment'))($records);
 
     Notification::assertNotified('Verification is not permitted');
-    expect(app(VerificationResultStore::class)->chainState('segment'))
+    expect(app(VerificationResultStore::class)->segmentState())
         ->toBe(VerificationState::Unverified);
 });
 

@@ -4,24 +4,20 @@ declare(strict_types=1);
 
 namespace Chronicle\Filament\Jobs;
 
-use Chronicle\Filament\Support\VerificationResultStore;
-use Chronicle\Verification\IntegrityVerifier;
-use Chronicle\Verification\VerificationFailure;
-use Chronicle\Verification\VerificationResult;
-use Filament\Notifications\Notification;
+use Chronicle\Filament\Support\LedgerStreams;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Auth;
 use JsonException;
 
 /**
- * Queued verification of a chain or a segment for ledgers above the synchronous
- * threshold. Runs core's IntegrityVerifier, records the outcome to the result
- * store, and notifies the initiating user via a database notification.
+ * Queued verification of a ledger without named streams.
+ *
+ * As version 1.5 has it, so jobs from before an update still run. Don't add
+ * arguments: a worker that still runs 1.5 would ignore them, verify the default
+ * stream and store that as the result. A new class makes it fail instead.
  */
 class VerifyLedgerJob implements ShouldQueue
 {
@@ -30,68 +26,28 @@ class VerifyLedgerJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
+    /**
+     * @param  string  $mode  chain | segment
+     */
     public function __construct(
-        public readonly string $mode,           // chain | segment
+        public readonly string $mode,
         public readonly ?int $fromSequence,
         public readonly ?int $toSequence,
         public readonly int|string|null $notifyUserId,
-        public readonly string $chainKey = 'default',
+        public readonly string $chainKey = LedgerStreams::DEFAULT,
     ) {
         //
     }
 
     /**
-     * Run the verifier for the job's mode (chain or segment), record the outcome
-     * to the result store, and notify the initiating user.
-     *
      * @throws JsonException
      */
     public function handle(): void
     {
-        $verifier = app(IntegrityVerifier::class);
+        $ranges = $this->mode === 'segment'
+            ? [LedgerStreams::DEFAULT => [(int) $this->fromSequence, (int) $this->toSequence]]
+            : null;
 
-        $result = $this->mode === 'segment'
-            ? $verifier->verifyEntryRange((int) $this->fromSequence, (int) $this->toSequence)
-            : $verifier->verify();
-
-        app(VerificationResultStore::class)->recordChain($result, $this->chainKey);
-
-        $this->notify($result);
-    }
-
-    /**
-     * Send the initiating user a pass/fail database notification, decoding the
-     * failure case on failure. No-op when there is no user to notify.
-     */
-    protected function notify(VerificationResult $result): void
-    {
-        $user = $this->resolveUser();
-
-        if ($user === null) {
-            return;
-        }
-
-        $notification = Notification::make()
-            ->title($result->isValid()
-                ? ucfirst($this->mode).' verification passed'
-                : ucfirst($this->mode).' verification failed');
-
-        $result->isValid()
-            ? $notification->success()
-            : $notification->danger()->body('Failure: '.(VerificationFailure::tryFrom((string) $result->failureType())->name ?? 'unknown'));
-
-        $notification->sendToDatabase($user);
-    }
-
-    /**
-     * Resolve the user to notify from the stored id, or null when none was set.
-     */
-    protected function resolveUser(): ?Authenticatable
-    {
-        if ($this->notifyUserId === null) {
-            return null;
-        }
-
-        return Auth::getProvider()->retrieveById($this->notifyUserId);
+        (new VerifyStreamsJob($this->notifyUserId, LedgerStreams::DEFAULT, $ranges))->handle();
     }
 }

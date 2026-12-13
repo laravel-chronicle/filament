@@ -91,10 +91,45 @@ jobs:
       - name: Execute tests
         run: vendor/bin/pest --ci
 
+  # What the next release of core brings. The tests of streams are skipped on a
+  # core without them.
+  core-main:
+    name: Core main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 #v2
+        with:
+          php-version: '8.4'
+          extensions: sodium, openssl
+          coverage: none
+
+      - name: Install dependencies
+        run: |
+          # The type git clones and needs no token for the API of GitHub.
+          composer config repositories.core '{"type":"git","url":"https://github.com/laravel-chronicle/core.git"}'
+          composer require \
+            "laravel/framework:13.*" \
+            "filament/filament:5.*" \
+            "laravel-chronicle/core:dev-main as 1.18.0" \
+            --no-interaction --no-update
+          composer require --dev "orchestra/testbench:11.*" --no-interaction --no-update
+          composer update --prefer-stable --prefer-dist --no-interaction
+
+      - name: Execute tests
+        run: vendor/bin/pest --ci
+
+      - name: Run PHPStan
+        run: vendor/bin/phpstan analyse --no-progress
+
   ci-passed:
     name: CI passed
     if: always()
-    needs: [validate, test]
+    needs: [validate, test, core-main]
     runs-on: ubuntu-latest
     steps:
       - name: Fail unless every job passed

@@ -10,13 +10,20 @@ use Chronicle\Facades\Chronicle;
 use Chronicle\Filament\ChronicleFilamentPlugin;
 use Chronicle\Filament\Jobs\ComplianceReportJob;
 use Chronicle\Filament\Jobs\ExportLedgerJob;
+use Chronicle\Filament\Jobs\ExportStreamJob;
+use Chronicle\Filament\Jobs\StreamReportJob;
 use Chronicle\Filament\Jobs\VerifyAnchorsJob;
 use Chronicle\Filament\Jobs\VerifyLedgerJob;
+use Chronicle\Filament\Jobs\VerifyStreamsJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource;
 use Chronicle\Filament\Support\ComplianceReportStore;
 use Chronicle\Filament\Support\ExportArtifactStore;
+use Chronicle\Filament\Support\LedgerStreams;
+use Chronicle\Filament\Support\StreamChoice;
+use Chronicle\Filament\Support\StreamVerification;
 use Chronicle\Filament\Support\SubjectErasureStore;
 use Chronicle\Filament\Support\VerificationResultStore;
+use Chronicle\Filament\Support\VerificationSummary;
 use Chronicle\Filament\Widgets\AnchorCoverageWidget;
 use Chronicle\Filament\Widgets\CryptoShreddingWidget;
 use Chronicle\Filament\Widgets\SigningKeyRingWidget;
@@ -24,7 +31,6 @@ use Chronicle\Filament\Widgets\VerificationHealthWidget;
 use Chronicle\Reports\ComplianceReport;
 use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\ExportVerifier;
-use Chronicle\Verification\IntegrityVerifier;
 use Chronicle\Verification\VerificationFailure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -118,12 +124,13 @@ class ListEntries extends ListRecords
                 ->label('Export ledger')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->requiresConfirmation()
-                ->modalHeading('Export the full ledger')
-                ->modalDescription('This exports the entire dataset as a signed, verifiable bundle (plaintext for unencrypted columns, ciphertext for encrypted fields). Only export to least-privilege storage. The export runs in the background - you will be notified when the signed bundle is ready.')
+                ->modalHeading(fn (): string => app(LedgerStreams::class)->inUse() ? 'Export a stream' : 'Export the full ledger')
+                ->modalDescription(fn (): string => 'This exports '.(app(LedgerStreams::class)->inUse() ? 'one stream' : 'the entire dataset').' as a signed, verifiable bundle (plaintext for unencrypted columns, ciphertext for encrypted fields). Only export to least-privilege storage. The export runs in the background - you will be notified when the signed bundle is ready.')
                 ->modalSubmitActionLabel('Queue export')
                 ->visible(fn (): bool => ChronicleFilamentPlugin::get()->isExportsEnabled()
                     && ChronicleFilamentPlugin::get()->canExport())
-                ->action(function (): void {
+                ->schema(fn (): array => StreamChoice::field(all: false))
+                ->action(function (array $data = []): void {
                     // Re-check at execution: ->visible() hides the button, it does not
                     // stop a crafted call. Mirror the visible() gate exactly.
                     if (! ChronicleFilamentPlugin::get()->isExportsEnabled()
@@ -133,12 +140,21 @@ class ListEntries extends ListRecords
                         return;
                     }
 
+                    $stream = StreamChoice::from($data, all: false);
+
+                    if ($stream === null) {
+                        return;
+                    }
+
                     // Exports are ALWAYS queued - never run in the request.
-                    ExportLedgerJob::dispatch(Auth::id());
+                    // With named streams in a job of its own, see VerifyLedgerJob.
+                    app(LedgerStreams::class)->inUse()
+                        ? ExportStreamJob::dispatch(Auth::id(), $stream)
+                        : ExportLedgerJob::dispatch(Auth::id());
 
                     Notification::make()
                         ->title('Export queued')
-                        ->body("The full-dataset export is running in the background; you'll be notified when the signed bundle is ready.")
+                        ->body('The '.(app(LedgerStreams::class)->inUse() ? "export of $stream" : 'full-dataset export')." is running in the background; you'll be notified when the signed bundle is ready.")
                         ->info()
                         ->send();
                 }),
@@ -248,11 +264,12 @@ class ListEntries extends ListRecords
                 ->label('Compliance report')
                 ->icon('heroicon-o-document-check')
                 ->modalHeading('Generate a signed compliance report')
-                ->modalDescription('Produce a signed compliance report over a period (leave both dates blank to cover the whole ledger). The report summarises ledger integrity and coverage and is signed by the key ring; it egresses period-filtered ledger data, so it is gated like an export. Large periods run in the background - you will be notified when the signed report is ready.')
+                ->modalDescription(fn (): string => 'Produce a signed compliance report over a period (leave both dates blank to cover the whole '.(app(LedgerStreams::class)->inUse() ? 'stream' : 'ledger').'). The report summarises ledger integrity and coverage and is signed by the key ring; it egresses period-filtered ledger data, so it is gated like an export. Large periods run in the background - you will be notified when the signed report is ready.')
                 ->modalSubmitActionLabel('Generate report')
                 ->visible(fn (): bool => ChronicleFilamentPlugin::get()->isReportingEnabled()
                     && ChronicleFilamentPlugin::get()->canExport())
-                ->schema([
+                ->schema(fn (): array => [
+                    ...StreamChoice::field(all: false),
                     DatePicker::make('from')
                         ->label('From (inclusive)')
                         ->native(false),
@@ -270,6 +287,12 @@ class ListEntries extends ListRecords
                         return null;
                     }
 
+                    $stream = StreamChoice::from($data, all: false);
+
+                    if ($stream === null) {
+                        return null;
+                    }
+
                     $from = isset($data['from']) && is_string($data['from']) && $data['from'] !== ''
                         ? Carbon::parse($data['from'])->startOfDay()
                         : null;
@@ -278,8 +301,10 @@ class ListEntries extends ListRecords
                         : null;
 
                     // Queue heavy reports; count the period's entries the same way core will.
-                    if ($this->periodEntryCount($from, $to) > ChronicleFilamentPlugin::get()->getExportsQueueThreshold()) {
-                        ComplianceReportJob::dispatch($from?->toIso8601String(), $to?->toIso8601String(), Auth::id());
+                    if ($this->periodEntryCount($from, $to, $stream) > ChronicleFilamentPlugin::get()->getExportsQueueThreshold()) {
+                        app(LedgerStreams::class)->inUse()
+                            ? StreamReportJob::dispatch($from?->toIso8601String(), $to?->toIso8601String(), Auth::id(), $stream)
+                            : ComplianceReportJob::dispatch($from?->toIso8601String(), $to?->toIso8601String(), Auth::id());
 
                         Notification::make()
                             ->title('Report queued')
@@ -293,7 +318,7 @@ class ListEntries extends ListRecords
                     $tmp = (string) tempnam(sys_get_temp_dir(), 'chronicle-report-');
 
                     try {
-                        $result = app(ComplianceReport::class)->generate($tmp, $from, $to);
+                        $result = app(ComplianceReport::class)->generate($tmp, $from, $to, ...app(LedgerStreams::class)->argument($stream));
                     } finally {
                         @unlink($tmp);
                     }
@@ -310,7 +335,7 @@ class ListEntries extends ListRecords
 
                     // Store the signed bundle for later download, then render the
                     // report HTML inline so the browser displays it immediately.
-                    app(ComplianceReportStore::class)->store($result);
+                    app(ComplianceReportStore::class)->store($result, $stream);
 
                     return response($result->html, 200, ['Content-Type' => 'text/html']);
                 }),
@@ -352,7 +377,8 @@ class ListEntries extends ListRecords
                 ->icon('heroicon-o-link')
                 ->requiresConfirmation()
                 ->visible(fn (): bool => ChronicleFilamentPlugin::get()->canVerify())
-                ->action(function (): void {
+                ->schema(fn (): array => StreamChoice::field(all: true))
+                ->action(function (array $data = []): void {
                     // Re-check at execution: ->visible() only hides the button.
                     if (! ChronicleFilamentPlugin::get()->canVerify()) {
                         Notification::make()->title('Verification is not permitted')->danger()->send();
@@ -360,14 +386,19 @@ class ListEntries extends ListRecords
                         return;
                     }
 
-                    /** @var class-string<Model> $model */
-                    $model = ChronicleEntryResource::getModel();
-                    $maxSequence = $model::query()->max('sequence');
-                    $count = is_numeric($maxSequence) ? (int) $maxSequence : 0;
-                    $threshold = Config::integer('chronicle-filament.verification.queue_threshold', 1000);
+                    $stream = StreamChoice::from($data, all: true);
 
-                    if ($count > $threshold) {
-                        VerifyLedgerJob::dispatch('chain', null, null, Auth::id());
+                    if ($stream === null) {
+                        return;
+                    }
+
+                    $streams = app(LedgerStreams::class);
+                    $count = $stream === LedgerStreams::ALL ? array_sum($streams->heads()) : $streams->head($stream);
+
+                    if ($count > Config::integer('chronicle-filament.verification.queue_threshold', 1000)) {
+                        $streams->inUse()
+                            ? VerifyStreamsJob::dispatch(Auth::id(), $stream)
+                            : VerifyLedgerJob::dispatch('chain', null, null, Auth::id());
 
                         Notification::make()
                             ->title('Chain verification queued')
@@ -378,15 +409,9 @@ class ListEntries extends ListRecords
                         return;
                     }
 
-                    $result = app(IntegrityVerifier::class)->verify();
-                    app(VerificationResultStore::class)->recordChain($result);
-
-                    $notification = Notification::make()
-                        ->title($result->isValid() ? 'Chain verified' : 'Chain verification failed');
-
-                    $result->isValid()
-                        ? $notification->success()->send()
-                        : $notification->danger()->body('Failure: '.(VerificationFailure::tryFrom((string) $result->failureType())->name ?? 'unknown'))->send();
+                    VerificationSummary::chains(app(StreamVerification::class)->chains($stream), $streams->inUse())
+                        ->notification()
+                        ->send();
                 }),
             Action::make('verifyAllAnchors')
                 ->label('Verify all anchors')
@@ -471,9 +496,13 @@ class ListEntries extends ListRecords
      * Count the ledger entries a report over the given period will cover, matching
      * core's ComplianceReport filtering (created_at >= from, <= to). Read-only.
      */
-    protected function periodEntryCount(?Carbon $from, ?Carbon $to): int
+    protected function periodEntryCount(?Carbon $from, ?Carbon $to, string $stream = LedgerStreams::DEFAULT): int
     {
         $query = Chronicle::newEntryQuery();
+
+        if (app(LedgerStreams::class)->inUse()) {
+            $query->where('stream', $stream);
+        }
 
         if ($from !== null) {
             $query->where('created_at', '>=', $from);
