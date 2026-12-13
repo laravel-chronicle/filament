@@ -494,7 +494,7 @@ class ChronicleEntryResource extends Resource
                             }
 
                             $result = app(IntegrityVerifier::class)->verifyEntryRange($min, $max);
-                            app(VerificationResultStore::class)->recordChain($result, 'segment');
+                            app(VerificationResultStore::class)->recordSegment($result);
 
                             $notification = Notification::make()
                                 ->title($result->isValid() ? "Segment $min-$max verified" : "Segment $min-$max verification failed");

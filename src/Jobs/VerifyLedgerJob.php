@@ -54,7 +54,9 @@ class VerifyLedgerJob implements ShouldQueue
             ? $verifier->verifyEntryRange((int) $this->fromSequence, (int) $this->toSequence)
             : $verifier->verify();
 
-        app(VerificationResultStore::class)->recordChain($result, $this->chainKey);
+        $this->mode === 'segment'
+            ? app(VerificationResultStore::class)->recordSegment($result)
+            : app(VerificationResultStore::class)->recordChain($result, $this->chainKey);
 
         $this->notify($result);
     }

@@ -23,7 +23,7 @@ it('verifies a selected segment span and records it', function () {
         ->selectTableRecords($selection)
         ->callAction(TestAction::make('verifySegment')->table()->bulk());
 
-    expect(app(VerificationResultStore::class)->chainState('segment'))
+    expect(app(VerificationResultStore::class)->segmentState())
         ->toBe(VerificationState::Verified);
 });
 
@@ -44,7 +44,7 @@ it('detects a tampered row inside the selected span', function () {
         ->selectTableRecords($selection)
         ->callAction(TestAction::make('verifySegment')->table()->bulk());
 
-    $record = app(VerificationResultStore::class)->chainRecord('segment');
+    $record = app(VerificationResultStore::class)->segmentRecord();
     expect($record?->state)->toBe('failed')
         ->and($record?->failed_entry_id)->not->toBeNull();
 });
@@ -72,7 +72,7 @@ it('does nothing when the selection contains no entries', function () {
         ->callAction(TestAction::make('verifySegment')->table()->bulk());
 
     // No selection -> no span -> the action returns early without recording.
-    expect(app(VerificationResultStore::class)->chainRecord('segment'))->toBeNull();
+    expect(app(VerificationResultStore::class)->segmentRecord())->toBeNull();
 });
 
 it('hides the verify-segment bulk action when authorization denies it', function () {

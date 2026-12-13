@@ -52,6 +52,6 @@ it('verifies a segment and notifies the user of a failure', function () {
 
     (new VerifyLedgerJob('segment', 1, 6, $user->getKey(), 'segment'))->handle();
 
-    expect(app(VerificationResultStore::class)->chainState('segment'))->toBe(VerificationState::Failed)
+    expect(app(VerificationResultStore::class)->segmentState())->toBe(VerificationState::Failed)
         ->and($user->notifications()->count())->toBe(1);
 });
