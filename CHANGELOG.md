@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.6.0] - 2026-12-13
+
 Support for the streams of core 1.18 (#83). Core 1.13 and later still works, and nothing changes for a ledger without named streams. There are no new migrations.
 
 **Run `php artisan queue:restart` after the update.** Work on named streams is queued in new jobs, which a worker that still runs 1.5 can't take for a check of the `default` stream.
