@@ -70,3 +70,10 @@ it('stores the last entry read', function (int $pruned) {
 
     expect(app(VerificationResultStore::class)->chainRecord()?->checked_count)->toBe(12);
 })->with(['not pruned' => 0, 'pruned' => 6]);
+
+it('says from where it verified', function () {
+    $this->seedLedger(count: 12, checkpointEvery: 4);
+    pruneThrough('default', 6);
+
+    Livewire::test(ListEntries::class)->callAction('verifyChain')->assertNotified('Chain verified from entry 7');
+});

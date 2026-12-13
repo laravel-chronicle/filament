@@ -99,3 +99,52 @@ it('names the checkpoint whose entry is gone', function () {
     expect(VerificationSummary::chains(['tenant:12' => $result], named: true)->body)
         ->toBe('CheckpointHeadMismatch at checkpoint C1');
 });
+
+/**
+ * A passed result that started at a later entry, as on a pruned stream.
+ */
+function prunedResult(int $from, int $to = 12): VerificationResult
+{
+    $result = new VerificationResult;
+    $result->covering($from, $to);
+    $result->success($to - $from + 1);
+
+    return $result;
+}
+
+it('says from which entry a pruned ledger was verified', function () {
+    needsRetained();
+
+    $chain = VerificationSummary::chains(['default' => prunedResult(3)], false);
+    $stream = VerificationSummary::chains(['tenant:12' => prunedResult(3)], true);
+    $job = VerificationSummary::job('chain', prunedResult(3));
+
+    expect([$chain->passed, $chain->title, $chain->body])->toBe([true, 'Chain verified from entry 3', 'Earlier entries are gone, as after pruning.'])
+        ->and([$stream->title, $stream->body])->toBe(['Stream tenant:12 verified from entry 3', 'Earlier entries are gone, as after pruning.'])
+        ->and([$job->title, $job->body])->toBe(['Chain verification passed', 'From entry 3. Earlier entries are gone, as after pruning.']);
+});
+
+it('names the pruned streams among several', function () {
+    needsRetained();
+
+    $results = ['default' => passedResult(), 'tenant:12' => prunedResult(3), 'b' => prunedResult(7)];
+
+    foreach (range(1, 5) as $i) {
+        $results["t:$i"] = prunedResult(2);
+    }
+
+    $summary = VerificationSummary::chains($results, true);
+
+    expect([$summary->passed, $summary->title])->toBe([true, '8 streams verified'])
+        ->and($summary->body)->toBe('From a later entry, as earlier ones are gone: tenant:12 (3), b (7), t:1 (2), t:2 (2), t:3 (2) and 2 more');
+});
+
+it('keeps its texts for a check from entry 1', function () {
+    needsRetained();
+
+    $result = prunedResult(1);
+
+    expect(VerificationSummary::chains(['default' => $result], false)->title)->toBe('Chain verified')
+        ->and(VerificationSummary::chains(['default' => $result, 'b' => $result], true)->body)->toBeNull()
+        ->and(VerificationSummary::job('chain', $result)->body)->toBeNull();
+});
