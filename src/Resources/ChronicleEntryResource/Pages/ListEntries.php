@@ -15,8 +15,12 @@ use Chronicle\Filament\Jobs\VerifyLedgerJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource;
 use Chronicle\Filament\Support\ComplianceReportStore;
 use Chronicle\Filament\Support\ExportArtifactStore;
+use Chronicle\Filament\Support\LedgerStreams;
+use Chronicle\Filament\Support\StreamChoice;
+use Chronicle\Filament\Support\StreamVerification;
 use Chronicle\Filament\Support\SubjectErasureStore;
 use Chronicle\Filament\Support\VerificationResultStore;
+use Chronicle\Filament\Support\VerificationSummary;
 use Chronicle\Filament\Widgets\AnchorCoverageWidget;
 use Chronicle\Filament\Widgets\CryptoShreddingWidget;
 use Chronicle\Filament\Widgets\SigningKeyRingWidget;
@@ -24,7 +28,6 @@ use Chronicle\Filament\Widgets\VerificationHealthWidget;
 use Chronicle\Reports\ComplianceReport;
 use Chronicle\Verification\AnchorVerifier;
 use Chronicle\Verification\ExportVerifier;
-use Chronicle\Verification\IntegrityVerifier;
 use Chronicle\Verification\VerificationFailure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -352,7 +355,8 @@ class ListEntries extends ListRecords
                 ->icon('heroicon-o-link')
                 ->requiresConfirmation()
                 ->visible(fn (): bool => ChronicleFilamentPlugin::get()->canVerify())
-                ->action(function (): void {
+                ->schema(fn (): array => StreamChoice::field(all: true))
+                ->action(function (array $data = []): void {
                     // Re-check at execution: ->visible() only hides the button.
                     if (! ChronicleFilamentPlugin::get()->canVerify()) {
                         Notification::make()->title('Verification is not permitted')->danger()->send();
@@ -360,14 +364,18 @@ class ListEntries extends ListRecords
                         return;
                     }
 
-                    /** @var class-string<Model> $model */
-                    $model = ChronicleEntryResource::getModel();
-                    $maxSequence = $model::query()->max('sequence');
-                    $count = is_numeric($maxSequence) ? (int) $maxSequence : 0;
-                    $threshold = Config::integer('chronicle-filament.verification.queue_threshold', 1000);
+                    $stream = StreamChoice::from($data, all: true);
 
-                    if ($count > $threshold) {
-                        VerifyLedgerJob::dispatch('chain', null, null, Auth::id());
+                    if ($stream === null) {
+                        return;
+                    }
+
+                    $streams = app(LedgerStreams::class);
+                    $count = $stream === LedgerStreams::ALL ? array_sum($streams->heads()) : $streams->head($stream);
+
+                    if ($count > Config::integer('chronicle-filament.verification.queue_threshold', 1000)) {
+                        // Without named streams as 1.5 did, for a worker that still runs it.
+                        VerifyLedgerJob::dispatch('chain', null, null, Auth::id(), $streams->inUse() ? $stream : LedgerStreams::DEFAULT);
 
                         Notification::make()
                             ->title('Chain verification queued')
@@ -378,15 +386,9 @@ class ListEntries extends ListRecords
                         return;
                     }
 
-                    $result = app(IntegrityVerifier::class)->verify();
-                    app(VerificationResultStore::class)->recordChain($result);
-
-                    $notification = Notification::make()
-                        ->title($result->isValid() ? 'Chain verified' : 'Chain verification failed');
-
-                    $result->isValid()
-                        ? $notification->success()->send()
-                        : $notification->danger()->body('Failure: '.(VerificationFailure::tryFrom((string) $result->failureType())->name ?? 'unknown'))->send();
+                    VerificationSummary::chains(app(StreamVerification::class)->chains($stream), $streams->inUse())
+                        ->notification()
+                        ->send();
                 }),
             Action::make('verifyAllAnchors')
                 ->label('Verify all anchors')
