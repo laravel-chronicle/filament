@@ -40,7 +40,8 @@ class SigningKeyRingWidget extends StatsOverviewWidget
 
         $keys = $snapshot->keys();
         $totalKeys = count($keys);
-        $retiredKeys = count(array_filter($keys, static fn (array $key): bool => $key['active'] === false));
+        // A key that cannot be used verifies nothing: it is counted as unusable, not retired.
+        $retiredKeys = count(array_filter($keys, static fn (array $key): bool => $key['active'] === false && $key['unusable'] === null));
 
         $counts = $snapshot->checkpointCounts();
         $activeCheckpoints = $counts[$snapshot->activeLabel()] ?? 0;
@@ -60,7 +61,11 @@ class SigningKeyRingWidget extends StatsOverviewWidget
                 ->icon('heroicon-o-archive-box'),
             Stat::make('Active key coverage', "$activeCheckpoints / $totalCheckpoints")
                 ->description('Checkpoints signed by the active key')
-                ->color($totalCheckpoints > 0 && $activeCheckpoints === $totalCheckpoints ? 'success' : 'warning')
+                ->color(match (true) {
+                    $activeUnusable => 'danger',
+                    $totalCheckpoints > 0 && $activeCheckpoints === $totalCheckpoints => 'success',
+                    default => 'warning',
+                })
                 ->icon('heroicon-o-shield-check'),
         ];
 

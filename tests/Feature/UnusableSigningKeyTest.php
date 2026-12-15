@@ -32,6 +32,24 @@ function signedWithBrokenRetiredKey(object $test): Entry
     return Entry::query()->where('checkpoint_id', $ledger->lastCheckpointId)->firstOrFail();
 }
 
+/**
+ * The widget's stats by label: [value, description, color].
+ *
+ * @return array<string, array{string, ?string, ?string}>
+ */
+function ringStats(): array
+{
+    $widget = new SigningKeyRingWidget;
+    $stats = (new ReflectionMethod($widget, 'getStats'))->invoke($widget);
+    $out = [];
+
+    foreach ($stats as $stat) {
+        $out[(string) $stat->getLabel()] = [(string) $stat->getValue(), $stat->getDescription() === null ? null : (string) $stat->getDescription(), $stat->getColor()];
+    }
+
+    return $out;
+}
+
 function filterOptions(): array
 {
     return (new ReflectionMethod(ChronicleEntryResource::class, 'signingKeyFilterOptions'))->invoke(null);
@@ -109,4 +127,23 @@ it('renders the entry list with a broken active key', function () {
         ->loadTable()
         ->assertOk()
         ->assertSee('ed25519 - key cannot be used: The signing key chronicle-dev-key (ed25519) cannot be used: Missing public_key');
+});
+
+it('does not count a key that cannot be used as a retired key that still verifies', function () {
+    signedWithBrokenRetiredKey($this);
+
+    $stats = ringStats();
+
+    expect($stats['Retired keys'][0])->toBe('0')
+        ->and($stats['Unusable keys'])->toBe(['1', 'ed25519:retired-key. Fix its config.', 'danger']);
+});
+
+it('shows no coverage in green when the active key cannot be used', function () {
+    $this->seedLedger(count: 2, checkpointEvery: 2);
+    breakKey('chronicle-dev-key');
+
+    $stats = ringStats();
+
+    expect($stats['Active signing key'][2])->toBe('danger')
+        ->and($stats['Active key coverage'][2])->toBe('danger');
 });

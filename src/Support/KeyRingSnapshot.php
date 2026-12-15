@@ -7,6 +7,7 @@ namespace Chronicle\Filament\Support;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Entry\Entry;
 use Chronicle\Signing\KeyRing;
+use Chronicle\Signing\LegacySigningConfigAdapter;
 use Throwable;
 use WeakMap;
 
@@ -69,7 +70,10 @@ final readonly class KeyRingSnapshot
 
         try {
             foreach ($ring->all() as $label => $provider) {
-                $keys[$label] = self::entry($provider->algorithm(), $provider->keyId(), $activeAlgorithm, $activeKeyId, null);
+                $algorithm = $provider->algorithm();
+                $keyId = $provider->keyId();
+
+                $keys[$label] = self::entry($algorithm, $keyId, $activeAlgorithm, $activeKeyId, self::resolveFailure($ring, $algorithm, $keyId));
             }
         } catch (Throwable) {
             $keys = self::readEach($ring, $activeAlgorithm, $activeKeyId);
@@ -98,7 +102,7 @@ final readonly class KeyRingSnapshot
 
             return [$active->algorithm(), $active->keyId(), null];
         } catch (Throwable $e) {
-            $id = config('chronicle.signing.active');
+            $id = self::signingConfig()['active'] ?? null;
             $id = is_scalar($id) ? (string) $id : null;
 
             return [self::configuredAlgorithm($id), $id, self::reason($e)];
@@ -131,6 +135,21 @@ final readonly class KeyRingSnapshot
     }
 
     /**
+     * Why core cannot resolve a key it loaded, as when its config names no
+     * algorithm: what it signed then never verifies. Null when it resolves.
+     */
+    protected static function resolveFailure(KeyRing $ring, string $algorithm, ?string $keyId): ?string
+    {
+        try {
+            $ring->resolve($algorithm, $keyId);
+
+            return null;
+        } catch (Throwable $e) {
+            return self::reason($e);
+        }
+    }
+
+    /**
      * @return array{algorithm: string, keyId: ?string, active: bool, unusable: ?string}
      */
     protected static function entry(string $algorithm, ?string $keyId, string $activeAlgorithm, ?string $activeKeyId, ?string $unusable): array
@@ -148,9 +167,29 @@ final readonly class KeyRingSnapshot
      */
     protected static function configuredKeys(): array
     {
-        $keys = config('chronicle.signing.keys');
+        $keys = self::signingConfig()['keys'] ?? null;
 
         return is_array($keys) ? $keys : [];
+    }
+
+    /**
+     * The signing config as core reads it, the flat shape of core before 1.10
+     * included.
+     *
+     * @return array<array-key, mixed>
+     */
+    protected static function signingConfig(): array
+    {
+        $raw = config('chronicle.signing');
+        $config = [];
+
+        foreach (is_array($raw) ? $raw : [] as $key => $value) {
+            if (is_string($key)) {
+                $config[$key] = $value;
+            }
+        }
+
+        return LegacySigningConfigAdapter::isLegacy($config) ? LegacySigningConfigAdapter::adapt($config) : $config;
     }
 
     protected static function configuredAlgorithm(?string $id): string

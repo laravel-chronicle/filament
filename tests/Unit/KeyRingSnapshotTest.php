@@ -191,3 +191,28 @@ it('builds one snapshot per key ring', function () {
 
     expect(KeyRingSnapshot::make())->not->toBe($first);
 });
+
+it('reads the flat signing config of core before 1.10', function () {
+    config()->set('chronicle.signing', ['key_id' => 'legacy-key', 'public_key' => '']);
+    app()->forgetInstance(KeyRing::class);
+    $snapshot = KeyRingSnapshot::make();
+
+    expect($snapshot->activeLabel())->toBe('ed25519:legacy-key')
+        ->and($snapshot->activeUnusable())->toContain(MISSING_PUBLIC_KEY)
+        ->and($snapshot->keys()['ed25519:legacy-key']['unusable'])->toContain(MISSING_PUBLIC_KEY)
+        ->and($snapshot->stateFor('ed25519', 'legacy-key'))->toBe(SigningKeyState::Unusable);
+});
+
+it('marks a key that loads but has no algorithm in its config', function () {
+    config()->set('chronicle.signing.keys.noalg-key', [
+        'provider' => Ed25519SigningProvider::class,
+        'public_key' => 'S3M/krzRO2474ArA6LY55R3ycmeF1v5FF3praMmmvdk=',
+    ]);
+    app()->forgetInstance(KeyRing::class);
+    $snapshot = KeyRingSnapshot::make();
+
+    // Core resolves keys by the algorithm in their config, so this one never verifies.
+    expect($snapshot->keys()['unknown:noalg-key']['unusable'])->not->toBeEmpty()
+        ->and($snapshot->stateFor('ed25519', 'noalg-key'))->toBe(SigningKeyState::Unusable)
+        ->and($snapshot->stateFor('ed25519', 'chronicle-dev-key'))->toBe(SigningKeyState::Active);
+});
