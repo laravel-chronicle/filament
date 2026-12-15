@@ -9,6 +9,7 @@ use Chronicle\Filament\Tests\Fixtures\NotifiableUser;
 use Chronicle\Filament\Tests\TestCase;
 use Chronicle\Testing\LedgerSeeder;
 use Chronicle\Verification\IntegrityVerifier;
+use Chronicle\Verification\VerificationFailure;
 use Chronicle\Verification\VerificationResult;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Config;
@@ -84,6 +85,13 @@ function needsFailureDetail(): void
 {
     if (! method_exists(VerificationResult::class, 'failureDetail')) {
         test()->markTestSkipped('Core says why a key cannot be used from 1.18.');
+    }
+}
+
+function needsNothingBound(): void
+{
+    if (VerificationFailure::tryFrom('nothing_bound') === null) {
+        test()->markTestSkipped('Core says that nothing the chain binds is left from 1.21.');
     }
 }
 

@@ -237,7 +237,8 @@ final readonly class VerificationSummary
         $entry = $result->entryId();
 
         // The reason names the key; the id is that of a checkpoint or an entry.
-        if ($result->failureType() === FailureText::KEY_UNUSABLE) {
+        // The text of nothing_bound names the entry itself.
+        if (in_array($result->failureType(), [FailureText::KEY_UNUSABLE, FailureText::NOTHING_BOUND], true)) {
             return self::reason($result);
         }
 
@@ -249,6 +250,12 @@ final readonly class VerificationSummary
 
     private static function reason(VerificationResult $result): string
     {
+        if ($result->failureType() === FailureText::NOTHING_BOUND) {
+            $entry = $result->failureSequence() ?? $result->entryId();
+
+            return "Nothing after entry $entry is left: nothing the chain binds can be verified before the next entry is recorded.";
+        }
+
         return FailureText::reason($result->failureType(), $result);
     }
 }

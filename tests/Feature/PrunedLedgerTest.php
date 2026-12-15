@@ -7,6 +7,7 @@ use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Support\StreamVerification;
 use Chronicle\Filament\Support\VerificationResultStore;
 use Chronicle\Filament\Support\VerificationState;
+use Filament\Notifications\Notification;
 use Livewire\Livewire;
 
 /*
@@ -76,4 +77,25 @@ it('says from where it verified', function () {
     pruneThrough('default', 6);
 
     Livewire::test(ListEntries::class)->callAction('verifyChain')->assertNotified('Chain verified from entry 8');
+});
+
+it('says that nothing the chain binds is left on a ledger pruned to its checkpoint head', function () {
+    needsNothingBound();
+    $this->seedLedger(count: 12, checkpointEvery: 4);
+    pruneThrough('default', 11);
+
+    // Still a failure: nothing was verified (#90).
+    Livewire::test(ListEntries::class)
+        ->callAction('verifyChain')
+        ->assertNotified(
+            Notification::make()
+                ->title('Chain verification failed')
+                ->body('Failure: Nothing after entry 12 is left: nothing the chain binds can be verified before the next entry is recorded.')
+                ->danger(),
+        );
+
+    $store = app(VerificationResultStore::class);
+
+    expect($store->chainState())->toBe(VerificationState::Failed)
+        ->and($store->chainRecord()?->failure_code)->toBe('nothing_bound');
 });

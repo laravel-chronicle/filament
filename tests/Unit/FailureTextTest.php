@@ -44,3 +44,7 @@ it('adds no reason to other codes', function () {
 
     expect(FailureText::reason('payload_hash_mismatch', $result))->toBe('PayloadHashMismatch');
 });
+
+it('says that nothing the chain binds is left yet', function () {
+    expect(FailureText::label('nothing_bound'))->toBe('Nothing the chain binds is left yet');
+});
