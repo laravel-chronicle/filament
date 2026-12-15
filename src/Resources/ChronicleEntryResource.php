@@ -641,12 +641,15 @@ class ChronicleEntryResource extends Resource
                         ->color(fn (Entry $record): string => KeyRingSnapshot::make()->forEntry($record)->color())
                         ->icon(fn (Entry $record): string => KeyRingSnapshot::make()->forEntry($record)->icon()),
                     // A retired key still verifies the artifacts it signed - say so.
+                    // One that cannot be used verifies nothing - say why.
                     TextEntry::make('signing_key_hint')
                         ->hiddenLabel()
                         ->columnSpanFull()
                         ->visible(fn (Entry $record): bool => ChronicleFilamentPlugin::get()->isSigningKeysEnabled()
-                            && KeyRingSnapshot::make()->forEntry($record) === SigningKeyState::Retired)
-                        ->state('Retired key - still verifies historical entries.'),
+                            && in_array(KeyRingSnapshot::make()->forEntry($record), [SigningKeyState::Retired, SigningKeyState::Unusable], true))
+                        ->state(fn (Entry $record): string => KeyRingSnapshot::make()->forEntry($record) === SigningKeyState::Unusable
+                            ? 'Key cannot be used: signatures by it cannot be checked. '.KeyRingSnapshot::make()->reasonFor($record->checkpoint?->algorithm, $record->checkpoint?->key_id)
+                            : 'Retired key - still verifies historical entries.'),
                 ]),
             Section::make('Payload')
                 ->collapsible()
@@ -1010,11 +1013,14 @@ class ChronicleEntryResource extends Resource
             return null;
         }
 
-        $state = KeyRingSnapshot::make()->forCheckpoint($checkpoint);
+        $snapshot = KeyRingSnapshot::make();
+        $state = $snapshot->forCheckpoint($checkpoint);
 
-        return $state === SigningKeyState::Retired
-            ? $checkpoint->algorithm.' - retired key (still verifies historical entries)'
-            : $checkpoint->algorithm.' - '.$state->label();
+        return match ($state) {
+            SigningKeyState::Retired => $checkpoint->algorithm.' - retired key (still verifies historical entries)',
+            SigningKeyState::Unusable => $checkpoint->algorithm.' - key cannot be used: '.$snapshot->reasonFor($checkpoint->algorithm, $checkpoint->key_id),
+            default => $checkpoint->algorithm.' - '.$state->label(),
+        };
     }
 
     /**
@@ -1067,7 +1073,8 @@ class ChronicleEntryResource extends Resource
     /**
      * Signing-key filter options keyed by the ring label "{algorithm}:{keyId}",
      * built from KeyRingSnapshot::keys() (i.e. core's KeyRing::all()). The active
-     * key is suffixed "(active)". Reads provider metadata only - no verify.
+     * key is suffixed "(active)", one that cannot be used "(unusable)". Reads
+     * provider metadata only - no verify.
      *
      * @return array<string, string>
      */
@@ -1076,7 +1083,8 @@ class ChronicleEntryResource extends Resource
         $options = [];
 
         foreach (KeyRingSnapshot::make()->keys() as $label => $key) {
-            $options[$label] = $key['active'] ? $label.' (active)' : $label;
+            $flags = array_keys(array_filter(['active' => $key['active'], 'unusable' => $key['unusable'] !== null]));
+            $options[$label] = $flags === [] ? $label : $label.' ('.implode(', ', $flags).')';
         }
 
         return $options;

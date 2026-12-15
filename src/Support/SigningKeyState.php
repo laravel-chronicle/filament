@@ -19,12 +19,16 @@ enum SigningKeyState: string
     case Retired = 'retired';
     case Unsigned = 'unsigned';
 
+    // Its config cannot be used, so the signatures it made cannot be checked.
+    case Unusable = 'unusable';
+
     public function color(): string
     {
         return match ($this) {
             self::Active => 'success',
             self::Retired => 'warning',
             self::Unsigned => 'gray',
+            self::Unusable => 'danger',
         };
     }
 
@@ -34,6 +38,7 @@ enum SigningKeyState: string
             self::Active => 'heroicon-o-key',
             self::Retired => 'heroicon-o-archive-box',
             self::Unsigned => 'heroicon-o-no-symbol',
+            self::Unusable => 'heroicon-o-exclamation-triangle',
         };
     }
 

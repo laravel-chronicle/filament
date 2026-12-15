@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The verify notifications for one stream or segment escape the failure text, as the list for several streams already did.
+- The entry list, the entry page and the key-ring widget render when a signing key cannot be loaded, such as one with an empty `public_key` or no `algorithm` in its config. They failed with core's exception. Such a key is now marked *Unusable* in red, the tooltip and the entry page give the reason core gives, and the other keys still show. A key that loads but fails only when it verifies, such as a broken ECDSA PEM, is not caught here: verification reports it (#93).
 
 ---
 

@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use Chronicle\ChronicleServiceProvider;
+use Chronicle\Contracts\SigningProvider;
 use Chronicle\Entry\Entry;
 use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Tests\Fixtures\NotifiableUser;
 use Chronicle\Filament\Tests\TestCase;
+use Chronicle\Signing\KeyRing;
 use Chronicle\Testing\LedgerSeeder;
 use Chronicle\Verification\IntegrityVerifier;
 use Chronicle\Verification\VerificationFailure;
@@ -86,6 +88,16 @@ function needsFailureDetail(): void
     if (! method_exists(VerificationResult::class, 'failureDetail')) {
         test()->markTestSkipped('Core says why a key cannot be used from 1.18.');
     }
+}
+
+/**
+ * Make a configured signing key unusable, as an empty public_key does (#93).
+ */
+function breakKey(string $id, string $publicKey = ''): void
+{
+    config()->set("chronicle.signing.keys.$id.public_key", $publicKey);
+    app()->forgetInstance(KeyRing::class);
+    app()->forgetInstance(SigningProvider::class);
 }
 
 function needsNothingBound(): void

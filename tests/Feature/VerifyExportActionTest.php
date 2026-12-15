@@ -58,9 +58,6 @@ it('says an export signature could not be checked, and why', function () {
     $this->seedLedger(count: 3, checkpointEvery: 2);
     $bundle = storeBundle();
 
-    // The signing-key column and filter can't load a key that cannot be used.
-    ChronicleFilamentPlugin::get()->signingKeys(false);
-
     // A key that is configured but cannot be used: a config error, not tampering.
     config()->set('chronicle.signing.keys.chronicle-dev-key.public_key', '');
     app()->forgetInstance(KeyRing::class);
