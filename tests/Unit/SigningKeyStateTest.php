@@ -18,3 +18,9 @@ it('exposes a human label and an icon per state', function () {
         ->and(SigningKeyState::Retired->icon())->toBe('heroicon-o-archive-box')
         ->and(SigningKeyState::Unsigned->icon())->toBe('heroicon-o-no-symbol');
 });
+
+it('shows an unusable key in red', function () {
+    expect(SigningKeyState::Unusable->color())->toBe('danger')
+        ->and(SigningKeyState::Unusable->label())->toBe('Unusable')
+        ->and(SigningKeyState::Unusable->icon())->toBe('heroicon-o-exclamation-triangle');
+});

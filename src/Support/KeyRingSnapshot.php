@@ -7,6 +7,8 @@ namespace Chronicle\Filament\Support;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Entry\Entry;
 use Chronicle\Signing\KeyRing;
+use Throwable;
+use WeakMap;
 
 /**
  * A read-only snapshot of core's signing key ring: which keys exist (with an
@@ -17,47 +19,148 @@ use Chronicle\Signing\KeyRing;
  * Provider resolution is local (config-backed); reading algorithm()/keyId()
  * makes no network call. Per-key checkpoint counts come from one cheap
  * aggregate over the checkpoint table.
+ *
+ * A key whose config cannot be used (an empty public_key, a bad provider) is
+ * listed as unusable with the reason core gives, and the other keys still show.
+ * Core's all() and active() throw for such a key, so the ring is then read key
+ * by key from chronicle.signing.keys (#93).
  */
 final readonly class KeyRingSnapshot
 {
     /**
-     * @param  array<string, array{algorithm: string, keyId: ?string, active: bool}>  $keys
+     * @param  array<string, array{algorithm: string, keyId: ?string, active: bool, unusable: ?string}>  $keys
+     * @param  string|null  $activeUnusable  Why the active key cannot be used, null when it can
      */
     protected function __construct(
         protected array $keys,
         protected string $activeAlgorithm,
         protected ?string $activeKeyId,
+        protected ?string $activeUnusable = null,
     ) {}
 
+    /**
+     * One snapshot per key ring: it is read on every row, and the ring keeps
+     * its providers as long.
+     */
     public static function make(): self
     {
-        return self::fromRing(app(KeyRing::class));
+        static $snapshots = null;
+
+        if (! $snapshots instanceof WeakMap) {
+            $snapshots = new WeakMap;
+        }
+
+        $ring = app(KeyRing::class);
+        $snapshot = $snapshots[$ring] ?? null;
+
+        if (! $snapshot instanceof self) {
+            $snapshot = self::fromRing($ring);
+            $snapshots[$ring] = $snapshot;
+        }
+
+        return $snapshot;
     }
 
     public static function fromRing(KeyRing $ring): self
     {
-        $active = $ring->active();
-        $activeAlgorithm = $active->algorithm();
-        $activeKeyId = $active->keyId();
+        [$activeAlgorithm, $activeKeyId, $activeUnusable] = self::readActive($ring);
 
         $keys = [];
 
-        foreach ($ring->all() as $label => $provider) {
-            $algorithm = $provider->algorithm();
-            $keyId = $provider->keyId();
-
-            $keys[$label] = [
-                'algorithm' => $algorithm,
-                'keyId' => $keyId,
-                'active' => $algorithm === $activeAlgorithm && $keyId === $activeKeyId,
-            ];
+        try {
+            foreach ($ring->all() as $label => $provider) {
+                $keys[$label] = self::entry($provider->algorithm(), $provider->keyId(), $activeAlgorithm, $activeKeyId, null);
+            }
+        } catch (Throwable) {
+            $keys = self::readEach($ring, $activeAlgorithm, $activeKeyId);
         }
 
-        return new self($keys, $activeAlgorithm, $activeKeyId);
+        return new self($keys, $activeAlgorithm, $activeKeyId, $activeUnusable);
     }
 
     /**
-     * @return array<string, array{algorithm: string, keyId: ?string, active: bool}>
+     * The active key's algorithm and id, and why it cannot be used. When it
+     * cannot be loaded they come from config.
+     *
+     * @return array{string, ?string, ?string}
+     */
+    protected static function readActive(KeyRing $ring): array
+    {
+        try {
+            $active = $ring->active();
+
+            return [$active->algorithm(), $active->keyId(), null];
+        } catch (Throwable $e) {
+            $id = config('chronicle.signing.active');
+            $id = is_scalar($id) ? (string) $id : null;
+
+            return [self::configuredAlgorithm($id), $id, self::reason($e)];
+        }
+    }
+
+    /**
+     * Read the configured keys one by one, so one that cannot be loaded does
+     * not hide the others. A ring not backed by this config lists nothing.
+     *
+     * @return array<string, array{algorithm: string, keyId: ?string, active: bool, unusable: ?string}>
+     */
+    protected static function readEach(KeyRing $ring, string $activeAlgorithm, ?string $activeKeyId): array
+    {
+        $keys = [];
+
+        foreach (self::configuredKeys() as $id => $config) {
+            $id = (string) $id;
+            $algorithm = self::configuredAlgorithm($id);
+
+            try {
+                $provider = $ring->resolve($algorithm, $id);
+                $keys["$algorithm:$id"] = self::entry($provider->algorithm(), $provider->keyId(), $activeAlgorithm, $activeKeyId, null);
+            } catch (Throwable $e) {
+                $keys["$algorithm:$id"] = self::entry($algorithm, $id, $activeAlgorithm, $activeKeyId, self::reason($e));
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * @return array{algorithm: string, keyId: ?string, active: bool, unusable: ?string}
+     */
+    protected static function entry(string $algorithm, ?string $keyId, string $activeAlgorithm, ?string $activeKeyId, ?string $unusable): array
+    {
+        return [
+            'algorithm' => $algorithm,
+            'keyId' => $keyId,
+            'active' => $algorithm === $activeAlgorithm && $keyId === $activeKeyId,
+            'unusable' => $unusable,
+        ];
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    protected static function configuredKeys(): array
+    {
+        $keys = config('chronicle.signing.keys');
+
+        return is_array($keys) ? $keys : [];
+    }
+
+    protected static function configuredAlgorithm(?string $id): string
+    {
+        $config = $id === null ? null : (self::configuredKeys()[$id] ?? null);
+        $algorithm = is_array($config) ? ($config['algorithm'] ?? null) : null;
+
+        return is_string($algorithm) ? $algorithm : 'unknown';
+    }
+
+    protected static function reason(Throwable $e): string
+    {
+        return $e->getMessage() !== '' ? $e->getMessage() : $e::class;
+    }
+
+    /**
+     * @return array<string, array{algorithm: string, keyId: ?string, active: bool, unusable: ?string}>
      */
     public function keys(): array
     {
@@ -70,6 +173,33 @@ final readonly class KeyRingSnapshot
     }
 
     /**
+     * Why the active key cannot be used, or null when it can.
+     */
+    public function activeUnusable(): ?string
+    {
+        return $this->activeUnusable;
+    }
+
+    /**
+     * Why the key with this algorithm and id cannot be used, or null when it
+     * can or is not in the ring.
+     */
+    public function reasonFor(?string $algorithm, ?string $keyId): ?string
+    {
+        if ($algorithm === $this->activeAlgorithm && $keyId === $this->activeKeyId && $this->activeUnusable !== null) {
+            return $this->activeUnusable;
+        }
+
+        foreach ($this->keys as $key) {
+            if ($key['algorithm'] === $algorithm && $key['keyId'] === $keyId) {
+                return $key['unusable'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Derive state from a stored (algorithm, key_id). A null algorithm (no
      * checkpoint) is Unsigned; a non-active key is Retired - it still verifies
      * historical artifacts, so retired keys stay in the ring.
@@ -78,6 +208,10 @@ final readonly class KeyRingSnapshot
     {
         if ($algorithm === null) {
             return SigningKeyState::Unsigned;
+        }
+
+        if ($this->reasonFor($algorithm, $keyId) !== null) {
+            return SigningKeyState::Unusable;
         }
 
         return $algorithm === $this->activeAlgorithm && $keyId === $this->activeKeyId

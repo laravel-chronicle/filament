@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Chronicle\Checkpoints\Checkpoint;
+use Chronicle\Contracts\SigningProvider;
 use Chronicle\Entry\Entry;
 use Chronicle\Filament\Support\KeyRingSnapshot;
 use Chronicle\Filament\Support\SigningKeyState;
@@ -79,4 +80,113 @@ it('counts checkpoints per key with a single aggregate', function () {
     $counts = KeyRingSnapshot::make()->checkpointCounts();
 
     expect($counts['ed25519:chronicle-dev-key'])->toBe(3);
+});
+
+/*
+ * A key whose config cannot be used, such as an empty public_key (#93).
+ */
+
+const MISSING_PUBLIC_KEY = 'Missing public_key';
+
+it('lists the other keys when one cannot be used', function () {
+    withRetiredKey();
+    breakKey('retired-key');
+
+    $keys = KeyRingSnapshot::make()->keys();
+
+    expect(array_keys($keys))->toBe(['ed25519:chronicle-dev-key', 'ed25519:retired-key'])
+        ->and($keys['ed25519:chronicle-dev-key']['active'])->toBeTrue()
+        ->and($keys['ed25519:chronicle-dev-key']['unusable'])->toBeNull()
+        ->and($keys['ed25519:retired-key']['active'])->toBeFalse()
+        ->and($keys['ed25519:retired-key']['unusable'])->toContain(MISSING_PUBLIC_KEY);
+});
+
+it('marks a checkpoint signed with that key unusable', function () {
+    withRetiredKey();
+    breakKey('retired-key');
+    $snapshot = KeyRingSnapshot::make();
+
+    expect($snapshot->stateFor('ed25519', 'retired-key'))->toBe(SigningKeyState::Unusable)
+        ->and($snapshot->reasonFor('ed25519', 'retired-key'))->toContain(MISSING_PUBLIC_KEY)
+        ->and($snapshot->stateFor('ed25519', 'chronicle-dev-key'))->toBe(SigningKeyState::Active)
+        ->and($snapshot->reasonFor('ed25519', 'chronicle-dev-key'))->toBeNull()
+        ->and($snapshot->activeUnusable())->toBeNull();
+});
+
+it('takes the active key from config when it cannot be used', function () {
+    breakKey('chronicle-dev-key');
+    $snapshot = KeyRingSnapshot::make();
+
+    expect($snapshot->activeLabel())->toBe('ed25519:chronicle-dev-key')
+        ->and($snapshot->activeUnusable())->toContain(MISSING_PUBLIC_KEY)
+        ->and($snapshot->stateFor('ed25519', 'chronicle-dev-key'))->toBe(SigningKeyState::Unusable)
+        ->and($snapshot->keys()['ed25519:chronicle-dev-key']['active'])->toBeTrue();
+});
+
+it('lists both when the active and a retired key cannot be used', function () {
+    withRetiredKey();
+    breakKey('retired-key');
+    breakKey('chronicle-dev-key');
+
+    $keys = KeyRingSnapshot::make()->keys();
+
+    expect($keys['ed25519:chronicle-dev-key']['unusable'])->toContain(MISSING_PUBLIC_KEY)
+        ->and($keys['ed25519:retired-key']['unusable'])->toContain(MISSING_PUBLIC_KEY);
+});
+
+it('lists a key without an algorithm as unknown', function () {
+    config()->set('chronicle.signing.keys.odd-key', ['provider' => 'NotAProvider']);
+    app()->forgetInstance(KeyRing::class);
+
+    $keys = KeyRingSnapshot::make()->keys();
+
+    expect($keys)->toHaveKey('unknown:odd-key')
+        ->and($keys['unknown:odd-key']['unusable'])->not->toBeEmpty()
+        ->and($keys['ed25519:chronicle-dev-key']['unusable'])->toBeNull();
+});
+
+it('marks an active key that is not configured', function () {
+    config()->set('chronicle.signing.active', 'missing-key');
+    app()->forgetInstance(KeyRing::class);
+    $snapshot = KeyRingSnapshot::make();
+
+    expect($snapshot->activeLabel())->toBe('unknown:missing-key')
+        ->and($snapshot->activeUnusable())->not->toBeEmpty()
+        ->and($snapshot->keys()['ed25519:chronicle-dev-key']['active'])->toBeFalse();
+});
+
+it('shows no keys for a ring that throws without config behind it', function () {
+    config()->set('chronicle.signing.keys', []);
+    app()->instance(KeyRing::class, new class implements KeyRing
+    {
+        public function active(): SigningProvider
+        {
+            throw new RuntimeException('');
+        }
+
+        public function resolve(string $algorithm, ?string $keyId): SigningProvider
+        {
+            throw new RuntimeException('');
+        }
+
+        public function all(): array
+        {
+            throw new RuntimeException('');
+        }
+    });
+
+    $snapshot = KeyRingSnapshot::make();
+
+    expect($snapshot->keys())->toBe([])
+        ->and($snapshot->activeUnusable())->toBe(RuntimeException::class);
+});
+
+it('builds one snapshot per key ring', function () {
+    $first = KeyRingSnapshot::make();
+
+    expect(KeyRingSnapshot::make())->toBe($first);
+
+    app()->forgetInstance(KeyRing::class);
+
+    expect(KeyRingSnapshot::make())->not->toBe($first);
 });
