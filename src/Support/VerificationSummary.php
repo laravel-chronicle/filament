@@ -104,7 +104,7 @@ final readonly class VerificationSummary
 
             return $named
                 ? new self(false, "$segment of $stream failed verification", e(self::describe($failed[$stream])))
-                : new self(false, "$segment verification failed", e('First failure at entry '.$failed[$stream]->entryId().': '.self::reason($failed[$stream])));
+                : new self(false, "$segment verification failed", e(self::first($failed[$stream])));
         }
 
         $note = $gone === [] ? null : e('Entries of '.self::names($gone).' are gone and were not verified.');
@@ -216,6 +216,17 @@ final readonly class VerificationSummary
         $more = count($streams) - LedgerStreams::NAMED;
 
         return implode(', ', array_slice($streams, 0, LedgerStreams::NAMED)).($more > 0 ? " and $more more" : '');
+    }
+
+    /**
+     * Where a segment first failed and why. Plain text, not escaped.
+     */
+    private static function first(VerificationResult $result): string
+    {
+        // The id of a key_unusable failure is a checkpoint's; the reason names the key.
+        return $result->failureType() === FailureText::KEY_UNUSABLE
+            ? 'Failure: '.self::reason($result)
+            : 'First failure at entry '.$result->entryId().': '.self::reason($result);
     }
 
     /**
