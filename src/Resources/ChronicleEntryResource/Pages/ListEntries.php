@@ -18,6 +18,7 @@ use Chronicle\Filament\Jobs\VerifyStreamsJob;
 use Chronicle\Filament\Resources\ChronicleEntryResource;
 use Chronicle\Filament\Support\ComplianceReportStore;
 use Chronicle\Filament\Support\ExportArtifactStore;
+use Chronicle\Filament\Support\FailureText;
 use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Support\StreamChoice;
 use Chronicle\Filament\Support\StreamVerification;
@@ -223,7 +224,7 @@ class ListEntries extends ListRecords
 
                     Notification::make()
                         ->title('Export verification failed')
-                        ->body('Reason: '.($result->failureCode() ?? 'unknown'))
+                        ->body(e('Reason: '.FailureText::reason($result->failureCode(), $result)))
                         ->danger()
                         ->send();
                 }),

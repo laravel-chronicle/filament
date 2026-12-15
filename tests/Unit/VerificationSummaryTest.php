@@ -148,3 +148,32 @@ it('keeps its texts for a check from entry 1', function () {
         ->and(VerificationSummary::chains(['default' => $result, 'b' => $result], true)->body)->toBeNull()
         ->and(VerificationSummary::job('chain', $result)->body)->toBeNull();
 });
+
+it('says a signature could not be checked, with the reason', function () {
+    needsFailureDetail();
+
+    $result = new VerificationResult;
+    $result->fail('key_unusable', 'C1', detail: 'k1 <b>');
+
+    $chain = VerificationSummary::chains(['default' => $result], false);
+    $stream = VerificationSummary::chains(['tenant:12' => $result], true);
+    $list = VerificationSummary::chains(['tenant:12' => $result, 'b' => failedResult()], true);
+    $job = VerificationSummary::job('chain', $result);
+
+    expect([$chain->passed, $chain->body])->toBe([false, 'Failure: Signature could not be checked: k1 &lt;b&gt;'])
+        ->and([$stream->passed, $stream->body])->toBe([false, 'Signature could not be checked: k1 &lt;b&gt;'])
+        ->and([$list->passed, $list->body])->toBe([false, 'tenant:12: Signature could not be checked: k1 &lt;b&gt;<br>b: PayloadHashMismatch at entry 01J'])
+        ->and([$job->passed, $job->body])->toBe([false, 'Failure: Signature could not be checked: k1 &lt;b&gt;']);
+});
+
+it('names no entry for a segment whose signature could not be checked', function () {
+    needsFailureDetail();
+
+    // The id there is a checkpoint's; the reason names the key.
+    $result = new VerificationResult;
+    $result->fail('key_unusable', 'CP1', detail: 'k1 broke');
+
+    $summary = VerificationSummary::segments(['default' => $result], ['default' => [2, 5]], false);
+
+    expect([$summary->passed, $summary->body])->toBe([false, 'Failure: Signature could not be checked: k1 broke']);
+});

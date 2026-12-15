@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A `key_unusable` failure (core 1.18: a signing key whose config cannot be used) now reads "Signature could not be checked", with the key and the reason core gives, in the verify and export notifications. It was shown as `KeyUnusable` or `key_unusable`, next to the same red state as tampering. It is still a failed check (#89).
+
+### Fixed
+
+- The verify notifications for one stream or segment escape the failure text, as the list for several streams already did.
+
 ---
 
 ## [1.6.0] - 2026-12-13

@@ -45,8 +45,8 @@ final readonly class VerificationSummary
             $from = $start === null ? '' : " from entry $start";
             if ($failed !== []) {
                 return $named
-                    ? new self(false, "Stream $stream failed verification", self::describe($failed[$stream]))
-                    : new self(false, 'Chain verification failed', 'Failure: '.self::reason($failed[$stream]));
+                    ? new self(false, "Stream $stream failed verification", e(self::describe($failed[$stream])))
+                    : new self(false, 'Chain verification failed', e('Failure: '.self::reason($failed[$stream])));
             }
 
             return new self(true, ($named ? "Stream $stream verified" : 'Chain verified').$from, $start === null ? null : 'Earlier entries are gone or cannot be tied to the chain, as after pruning.');
@@ -103,8 +103,8 @@ final readonly class VerificationSummary
             }
 
             return $named
-                ? new self(false, "$segment of $stream failed verification", self::describe($failed[$stream]))
-                : new self(false, "$segment verification failed", 'First failure at entry '.$failed[$stream]->entryId().': '.self::reason($failed[$stream]));
+                ? new self(false, "$segment of $stream failed verification", e(self::describe($failed[$stream])))
+                : new self(false, "$segment verification failed", e(self::first($failed[$stream])));
         }
 
         $note = $gone === [] ? null : e('Entries of '.self::names($gone).' are gone and were not verified.');
@@ -125,7 +125,7 @@ final readonly class VerificationSummary
 
         return $result->isValid()
             ? new self(true, ucfirst($mode).' verification passed', $start === null ? null : "From entry $start. Earlier entries are gone or cannot be tied to the chain, as after pruning.")
-            : new self(false, ucfirst($mode).' verification failed', 'Failure: '.self::reason($result));
+            : new self(false, ucfirst($mode).' verification failed', e('Failure: '.self::reason($result)));
     }
 
     /**
@@ -218,9 +218,28 @@ final readonly class VerificationSummary
         return implode(', ', array_slice($streams, 0, LedgerStreams::NAMED)).($more > 0 ? " and $more more" : '');
     }
 
+    /**
+     * Where a segment first failed and why. Plain text, not escaped.
+     */
+    private static function first(VerificationResult $result): string
+    {
+        // The id of a key_unusable failure is a checkpoint's; the reason names the key.
+        return $result->failureType() === FailureText::KEY_UNUSABLE
+            ? 'Failure: '.self::reason($result)
+            : 'First failure at entry '.$result->entryId().': '.self::reason($result);
+    }
+
+    /**
+     * Plain text, not escaped.
+     */
     private static function describe(VerificationResult $result): string
     {
         $entry = $result->entryId();
+
+        // The reason names the key; the id is that of a checkpoint or an entry.
+        if ($result->failureType() === FailureText::KEY_UNUSABLE) {
+            return self::reason($result);
+        }
 
         // Only a checkpoint can miss its entry.
         $what = $result->failureType() === VerificationFailure::CheckpointHeadMismatch->value ? 'checkpoint' : 'entry';
@@ -230,6 +249,6 @@ final readonly class VerificationSummary
 
     private static function reason(VerificationResult $result): string
     {
-        return VerificationFailure::tryFrom((string) $result->failureType())->name ?? 'unknown';
+        return FailureText::reason($result->failureType(), $result);
     }
 }
