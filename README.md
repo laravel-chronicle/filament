@@ -101,7 +101,7 @@ closure gates only the chain/entry/segment **verify** actions.
 | `verification.store.connection`        | `null`                       | Database connection for the plugin-owned verification result store. `null` = the app's default connection.                                                                                                                                                                                          |
 | `anchoring.enabled`                    | `null`                       | Master toggle for the anchor surfaces (detail section, Verify-anchor, anchor column/filter, coverage widget). `null` follows core's `chronicle.anchoring.enabled`; set `true`/`false` to force. Hidden everywhere when core anchoring is off.                                                       |
 | `anchoring.verify_all_queue_threshold` | `1000`                       | The "Verify all anchors" action runs synchronously at or below this many in-scope checkpoints, and is dispatched to the queue above it.                                                                                                                                                             |
-| `signing_keys.enabled`                 | `true`                       | Master toggle for the signing-key surfaces - the "Signing key" column + filter, the ViewEntry Active/Retired badge, and the key-ring widget. Display-only: signature verification stays inside core's chain/entry verifiers; this surface only shows which key signed each entry.                   |
+| `signing_keys.enabled`                 | `true`                       | Master toggle for the signing-key surfaces - the "Signing key" column + filter, the ViewEntry key-state badge, and the key-ring widget. Display-only: signature verification stays inside core's chain/entry verifiers; this surface only shows which key signed each entry.                   |
 | `crypto_shredding.enabled`             | `null`                       | Master toggle for the read-only crypto-shredding surfaces (erasure column/filter, ViewEntry erasure detail, `subject.erased` trail, the `CryptoShreddingWidget`). `null` follows core's `chronicle.encryption.enabled`; set `true`/`false` to force. Hidden everywhere when core encryption is off. |
 | `erasure.enabled`                      | `false`                      | Master toggle for the **Erase subject (GDPR)** action - the panel's only write. **Off by default**; the action is absent and non-routable unless this is `true`, independent of the visibility toggle.                                                                                              |
 | `erasure.allow_hold_override`          | `false`                      | Whether a legal hold may be overridden during an erase. **Off by default**; when off, an active `LegalHold` always blocks the erase. When on, the confirmation modal adds a distinct, required override checkbox.                                                                                   |
@@ -174,14 +174,18 @@ retired keys in the ring so historical artifacts still verify. When you rotate k
 
 - **Signing-key column** - a "Signing key" column showing the entry's `checkpoint.key_id`
   as a state-colored badge: `Active` (the current key), `Retired` (a superseded key that
-  still verifies), or `Unsigned` (an entry with no checkpoint). The algorithm and a
-  retired-key reassurance show in the tooltip.
+  still verifies), `Unsigned` (an entry with no checkpoint), or `Unusable` (a key whose
+  config cannot be loaded, such as an empty `public_key`: what it signed cannot be checked).
+  The algorithm and a retired-key reassurance, or why a key cannot be used, show in the tooltip.
 - **Filter by signing key** - narrow the audit log to a specific key; options come from
-  core's `KeyRing::all()`, labelled `algorithm:keyId` with the active key marked `(active)`.
-- **Detail badge** - the entry-detail "Signature" section shows an `Active`/`Retired` badge
-  beside the key id, with a hint that a retired key still verifies the entries it signed.
+  core's `KeyRing::all()`, labelled `algorithm:keyId` with the active key marked `(active)`
+  and one that cannot be used `(unusable)`.
+- **Detail badge** - the entry-detail "Signature" section shows the key's state beside the
+  key id, with a hint that a retired key still verifies the entries it signed, or why an
+  unusable one cannot.
 - **Key-ring widget** - a stats widget summarising the active key, the number of keys in the
-  ring, how many are retired, and the active key's checkpoint coverage, from cheap aggregates.
+  ring, how many are retired, how many cannot be used, and the active key's checkpoint
+  coverage, from cheap aggregates.
 
 This surface is **display-only** - signature verification is already part of chain/entry
 verification (core's verifiers call `KeyRing::resolve`), so v1.2 adds **no** new verify
