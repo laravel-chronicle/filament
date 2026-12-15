@@ -6,14 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.7.0] - 2026-12-15
+
+Clearer verification failures, and a panel that renders with a broken signing key. Core 1.13 and later still works. No migrations.
+
 ### Changed
 
-- A `key_unusable` failure (core 1.18: a signing key whose config cannot be used) now reads "Signature could not be checked", with the key and the reason core gives, in the verify and export notifications. It was shown as `KeyUnusable` or `key_unusable`, next to the same red state as tampering. It is still a failed check (#89).
+- A `key_unusable` failure (core 1.18: a signing key whose config cannot be used) now reads "Signature could not be checked", with the key and the reason core gives, in the verify and export notifications. It was shown as `KeyUnusable` or `key_unusable`, next to the same red state as tampering. It is still a failed check. The failure text in the notifications is escaped, as it now carries core's reason (#89).
 - With core 1.21, *Verify chain* on a stream pruned down to its checkpoint head says "Nothing after entry N is left: nothing the chain binds can be verified before the next entry is recorded." It showed `ChainHashMismatch`, which reads like tampering. It is still a failed check, as nothing was verified (#90).
 
 ### Fixed
 
-- The verify notifications for one stream or segment escape the failure text, as the list for several streams already did.
 - The entry list, the entry page and the key-ring widget render when a signing key cannot be loaded, such as one with an empty `public_key` or no `algorithm` in its config. They failed with core's exception. Such a key is now marked *Unusable* in red, the tooltip and the entry page give the reason core gives, and the other keys still show. A key that loads but fails only when it verifies, such as a broken ECDSA PEM, is not caught here: verification reports it (#93).
 
 ---
@@ -211,7 +216,8 @@ surfaced as status badges and a health widget. The panel can never rewrite histo
 - README rewritten for v1.0: positioning lead (read-only, cannot rewrite history, the only Filament audit plugin with chain/entry/segment cryptographic verification), install + panel-registration snippet, full config reference (`entry_model`, navigation, slug, `verification.enabled`/`queue_threshold`/`store.connection`), compatibility matrix (PHP 8.2/8.4/8.5, Filament 4 & 5, Laravel 12 & 13, core 1.13+, `ext-sodium`/`ext-openssl` required), and screenshot placeholders.
 - Hardened the v1.0 test sweep: rendered-badge coverage for every stored status, a read-vs-verify separation guard, a `ViewEntry` no-header-action guard, and a confirmed-green gate (full Pest suite + PHPStan level 10 + Pint) across the CI matrix.
 
-[Unreleased]: https://github.com/laravel-chronicle/filament/compare/1.6.0...HEAD
+[Unreleased]: https://github.com/laravel-chronicle/filament/compare/1.7.0...HEAD
+[1.7.0]: https://github.com/laravel-chronicle/filament/compare/1.6.0...1.7.0
 [1.6.0]: https://github.com/laravel-chronicle/filament/compare/1.5.0...1.6.0
 [1.5.0]: https://github.com/laravel-chronicle/filament/compare/1.4.0...1.5.0
 [1.4.0]: https://github.com/laravel-chronicle/filament/compare/1.3.0...1.4.0
