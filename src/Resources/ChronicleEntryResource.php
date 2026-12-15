@@ -18,6 +18,7 @@ use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ListEntries;
 use Chronicle\Filament\Resources\ChronicleEntryResource\Pages\ViewEntry;
 use Chronicle\Filament\Support\AnchorState;
 use Chronicle\Filament\Support\ErasureState;
+use Chronicle\Filament\Support\FailureText;
 use Chronicle\Filament\Support\KeyRingSnapshot;
 use Chronicle\Filament\Support\LedgerStreams;
 use Chronicle\Filament\Support\PreviousHash;
@@ -468,7 +469,7 @@ class ChronicleEntryResource extends Resource
                         $result->isValid()
                             ? $notification->success()->send()
                             : $notification->danger()->body(
-                                'Failure: '.(VerificationFailure::tryFrom((string) $result->failureCode())->name ?? 'unknown'),
+                                e('Failure: '.FailureText::label($result->failureCode())),
                             )->send();
                     }),
                 static::verifyAnchorAction(),
@@ -989,7 +990,7 @@ class ChronicleEntryResource extends Resource
         }
 
         $when = $entryRecord->last_verified_at?->diffForHumans();
-        $failure = VerificationFailure::tryFrom((string) $entryRecord->failure_code)?->name;
+        $failure = $entryRecord->failure_code === null ? null : FailureText::label($entryRecord->failure_code);
 
         return $failure !== null
             ? "Last checked $when - failure: $failure"
