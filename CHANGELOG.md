@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The verify notifications for one stream or segment escape the failure text, as the list for several streams already did.
+- The entry list, the entry page and the key-ring widget render when a key in `chronicle.signing.keys` cannot be used, such as one with an empty `public_key`. They failed with core's exception. Such a key is now marked *Unusable*, in red, with the reason core gives, and the other keys still show (#93).
 
 ---
 

@@ -117,8 +117,9 @@ it('takes the active key from config when it cannot be used', function () {
     breakKey('chronicle-dev-key');
     $snapshot = KeyRingSnapshot::make();
 
+    // Read through resolve(), which names the key.
     expect($snapshot->activeLabel())->toBe('ed25519:chronicle-dev-key')
-        ->and($snapshot->activeUnusable())->toContain(MISSING_PUBLIC_KEY)
+        ->and($snapshot->activeUnusable())->toStartWith('The signing key chronicle-dev-key (ed25519) cannot be used: '.MISSING_PUBLIC_KEY)
         ->and($snapshot->stateFor('ed25519', 'chronicle-dev-key'))->toBe(SigningKeyState::Unusable)
         ->and($snapshot->keys()['ed25519:chronicle-dev-key']['active'])->toBeTrue();
 });

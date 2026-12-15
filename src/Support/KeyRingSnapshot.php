@@ -75,6 +75,13 @@ final readonly class KeyRingSnapshot
             $keys = self::readEach($ring, $activeAlgorithm, $activeKeyId);
         }
 
+        // Core's resolve() names the key in its reason, active() does not.
+        foreach ($keys as $key) {
+            if ($activeUnusable !== null && $key['active'] && $key['unusable'] !== null) {
+                $activeUnusable = $key['unusable'];
+            }
+        }
+
         return new self($keys, $activeAlgorithm, $activeKeyId, $activeUnusable);
     }
 

@@ -46,11 +46,14 @@ class SigningKeyRingWidget extends StatsOverviewWidget
         $activeCheckpoints = $counts[$snapshot->activeLabel()] ?? 0;
         $totalCheckpoints = array_sum($counts);
 
-        return [
+        $unusable = array_keys(array_filter($keys, static fn (array $key): bool => $key['unusable'] !== null));
+        $activeUnusable = $snapshot->activeUnusable() !== null;
+
+        $stats = [
             Stat::make('Active signing key', $snapshot->activeLabel())
-                ->description($totalKeys === 1 ? '1 key in the ring' : "$totalKeys keys in the ring")
-                ->color('success')
-                ->icon('heroicon-o-key'),
+                ->description($activeUnusable ? 'Cannot be used: fix its config' : ($totalKeys === 1 ? '1 key in the ring' : "$totalKeys keys in the ring"))
+                ->color($activeUnusable ? 'danger' : 'success')
+                ->icon($activeUnusable ? 'heroicon-o-exclamation-triangle' : 'heroicon-o-key'),
             Stat::make('Retired keys', (string) $retiredKeys)
                 ->description('Still verify historical entries')
                 ->color($retiredKeys > 0 ? 'warning' : 'gray')
@@ -60,5 +63,15 @@ class SigningKeyRingWidget extends StatsOverviewWidget
                 ->color($totalCheckpoints > 0 && $activeCheckpoints === $totalCheckpoints ? 'success' : 'warning')
                 ->icon('heroicon-o-shield-check'),
         ];
+
+        // A key whose config cannot be used verifies nothing it signed (#93).
+        if ($unusable !== []) {
+            $stats[] = Stat::make('Unusable keys', (string) count($unusable))
+                ->description(implode(', ', $unusable).'. '.(count($unusable) === 1 ? 'Fix its config.' : 'Fix their config.'))
+                ->color('danger')
+                ->icon('heroicon-o-exclamation-triangle');
+        }
+
+        return $stats;
     }
 }
