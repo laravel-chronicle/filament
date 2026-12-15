@@ -177,3 +177,27 @@ it('names no entry for a segment whose signature could not be checked', function
 
     expect([$summary->passed, $summary->body])->toBe([false, 'Failure: Signature could not be checked: k1 broke']);
 });
+
+it('says that nothing after the entry left can be verified yet', function () {
+    $result = new VerificationResult;
+    $result->fail('nothing_bound', '01J', 12);
+    $text = 'Nothing after entry 12 is left: nothing the chain binds can be verified before the next entry is recorded.';
+
+    $chain = VerificationSummary::chains(['default' => $result], false);
+    $stream = VerificationSummary::chains(['tenant:12' => $result], true);
+    $list = VerificationSummary::chains(['tenant:12' => $result, 'b' => passedResult()], true);
+    $job = VerificationSummary::job('chain', $result);
+
+    expect([$chain->passed, $chain->title, $chain->body])->toBe([false, 'Chain verification failed', "Failure: $text"])
+        ->and([$stream->passed, $stream->body])->toBe([false, $text])
+        ->and([$list->passed, $list->body])->toBe([false, "tenant:12: $text"])
+        ->and([$job->passed, $job->body])->toBe([false, "Failure: $text"]);
+});
+
+it('names the entry id when core gives no sequence', function () {
+    $result = new VerificationResult;
+    $result->fail('nothing_bound', '01J');
+
+    expect(VerificationSummary::chains(['tenant:12' => $result], true)->body)
+        ->toBe('Nothing after entry 01J is left: nothing the chain binds can be verified before the next entry is recorded.');
+});

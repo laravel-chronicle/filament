@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - A `key_unusable` failure (core 1.18: a signing key whose config cannot be used) now reads "Signature could not be checked", with the key and the reason core gives, in the verify and export notifications. It was shown as `KeyUnusable` or `key_unusable`, next to the same red state as tampering. It is still a failed check (#89).
+- With core 1.21, *Verify chain* on a stream pruned down to its checkpoint head says "Nothing after entry N is left: nothing the chain binds can be verified before the next entry is recorded." It showed `ChainHashMismatch`, which reads like tampering. It is still a failed check, as nothing was verified (#90).
 
 ### Fixed
 
